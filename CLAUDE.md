@@ -7,7 +7,7 @@ Traspaso para Claude Code. Léelo completo antes de cambiar algo. Detalle técni
 ## Para quién y cómo trabajar
 
 - **Dueño:** Leonardo, desarrollador senior (.NET/Azure, React/TypeScript). Respóndele **en español**, en términos técnicos; no hace falta simplificar.
-- **Dónde vive el proyecto:** esta carpeta de Google Drive (`👾leoClaude › 🖥️claudePC › 📝notesApp`). A partir de ahora se trabaja desde aquí.
+- **Dónde vive el proyecto:** esta carpeta de Google Drive (`👾leoClaude › 💬claudeChat › 🤖AIpersonalAssistant › 📝notesApp`). A partir de ahora se trabaja desde aquí.
 - **La interfaz de la app está en español (Colombia).** Los comentarios del código también van en español. Identificadores en inglés.
 - Antes de dar algo por terminado: `npm run typecheck`, `npm test` y `npx playwright test` en verde.
 
