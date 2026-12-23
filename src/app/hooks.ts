@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { LocalItem } from '../db/db';
 import { useServices } from './services';
 import { useApp } from './state';
@@ -15,20 +15,25 @@ export function sortItems(items: LocalItem[], sort: 'name' | 'modified'): LocalI
   });
 }
 
+/** true dentro de la carpeta mientras la tapa una nota: no repite sus consultas con cada guardado. */
+export const PausedContext = createContext(false);
+
 /** Ejecuta una consulta a la base local y la repite cada vez que cambian los datos. */
 export function useQuery<T>(fn: () => Promise<T>, deps: unknown[], initial: T): T {
-  const version = useApp((s) => s.version);
+  const paused = useContext(PausedContext);
+  const version = useApp((s) => (paused ? 0 : s.version));
   const [value, setValue] = useState<T>(initial);
   const fnRef = useRef(fn);
   fnRef.current = fn;
   useEffect(() => {
+    if (paused) return;
     let alive = true;
     fnRef.current().then((v) => alive && setValue(v)).catch(() => undefined);
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version, ...deps]);
+  }, [paused, version, ...deps]);
   return value;
 }
 
@@ -36,6 +41,14 @@ export function useItem(lid: string | undefined): LocalItem | undefined | null {
   const { store } = useServices();
   // null = cargando; undefined = no existe
   return useQuery(async () => (lid ? await store.getItem(lid) : undefined), [lid], null as LocalItem | undefined | null);
+}
+
+/** Cambia cada vez que la sincronización reemplaza el contenido del archivo (se editó en otro dispositivo). */
+export function useReplacedKey(lid: string | undefined): number {
+  const { engine } = useServices();
+  const [key, setKey] = useState(0);
+  useEffect(() => engine.onContentReplaced((l) => l === lid && setKey((k) => k + 1)), [engine, lid]);
+  return key;
 }
 
 export function useChildren(lid: string): LocalItem[] | null {

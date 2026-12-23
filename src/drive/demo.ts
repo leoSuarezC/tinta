@@ -47,6 +47,19 @@ Mercado           650.000
 Transporte        180.000
 `;
 
+const TRANSCRIPT = `# Idea para el mural
+
+Para el mural del patio pensé en tres franjas de color: abajo la tierra, en la mitad las montañas y arriba el cielo de la tarde.
+
+Hay que medir la pared antes de comprar la pintura. Creo que son cuatro metros por dos y medio.
+
+- [ ] Medir la pared
+- [ ] Pedir prestada la escalera
+- [ ] Comprar rodillos y cinta
+
+El domingo en la mañana es buen momento, porque la sombra llega hasta las once.
+`;
+
 function doodle(): InkStroke[] {
   // Un subrayado ondulado y un círculo, para que el cuaderno de ejemplo no esté vacío.
   const wave: number[] = [];
@@ -91,6 +104,32 @@ async function sunsetPng(): Promise<Blob> {
   return new Promise((r) => c.toBlob((b) => r(b!), 'image/png'));
 }
 
+/** Tres notas suaves en WAV: un audio de ejemplo sin guardar un archivo en el repositorio. */
+function chime(): Blob {
+  const rate = 8000;
+  const notes = [392, 494, 587];
+  const n = rate * 3;
+  const v = new DataView(new ArrayBuffer(44 + n * 2));
+  const text = (at: number, s: string) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  v.setUint32(4, 36 + n * 2, true);
+  text(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  text(36, 'data');
+  v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    const t = (i % rate) / rate;
+    v.setInt16(44 + i * 2, Math.sin(2 * Math.PI * notes[Math.floor(i / rate)] * t) * Math.exp(-4 * t) * 12000, true);
+  }
+  return new Blob([v.buffer], { type: 'audio/wav' });
+}
+
 async function seed(drive: FakeDrive): Promise<string> {
   const root = await drive.ensurePath(['Mis notas (demo)']);
   const md = (s: string) => new Blob([s], { type: 'text/markdown' });
@@ -102,6 +141,10 @@ async function seed(drive: FakeDrive): Promise<string> {
   await drive.create({ name: 'Presupuesto.txt', mimeType: 'text/plain', parents: [proyectos] }, new Blob([BUDGET], { type: 'text/plain' }));
   const fotos = await drive.ensurePath(['Fotos'], root);
   await drive.create({ name: 'Atardecer.png', mimeType: 'image/png', parents: [fotos] }, await sunsetPng());
+  // La transcripción se llama igual que el audio: la app la muestra al lado.
+  const audios = await drive.ensurePath(['Grabaciones'], root);
+  await drive.create({ name: 'Idea para el mural.wav', mimeType: 'audio/wav', parents: [audios] }, chime());
+  await drive.create({ name: 'Idea para el mural.md', mimeType: 'text/markdown', parents: [audios] }, md(TRANSCRIPT));
   const manuscritas = await drive.ensurePath(['A mano'], root);
   const pdf = await savePdfWithInk(await createNotebook('rayado', 'Cuaderno de ejemplo'), [doodle()]);
   await drive.create({ name: 'Cuaderno de ejemplo.pdf', mimeType: 'application/pdf', parents: [manuscritas] }, new Blob([pdf as BlobPart], { type: 'application/pdf' }));

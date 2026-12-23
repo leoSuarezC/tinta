@@ -29,6 +29,8 @@ export type Dialog =
   | { type: 'settings' }
   | { type: 'sync' }
   | { type: 'recorder'; folder: string; onSaved?: (lid: string, seconds: number) => void }
+  /** Dibujo de una nota: uno existente (`lid`) o uno nuevo, que se crea con el primer trazo. */
+  | { type: 'drawing'; lid?: string; create?: (blob: Blob) => Promise<string>; onDiscard?: (lid: string) => void }
   | { type: 'share' };
 
 export interface Toast {

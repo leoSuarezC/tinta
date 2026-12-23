@@ -15,6 +15,7 @@ import {
   Pencil,
   Quote,
   AudioLines,
+  PenLine,
 } from 'lucide-react';
 import { useServices } from '../app/services';
 import { flushAll, markUserInput, registerFlush, useMediaQuery } from '../app/hooks';
@@ -23,20 +24,23 @@ import { ATTACH_FOLDER, pickFiles, saveAttachment } from '../app/actions';
 import type { LocalItem } from '../db/db';
 import { OfflineError } from '../drive/types';
 import { merge3 } from '../sync/merge';
-import { continueList, indentLines, insertAt, toggleLinePrefix, toggleTaskAtLine, wrap, type Edit } from '../lib/editing';
+import { continueList, indentLines, insertAt, insertParagraph, toggleLinePrefix, toggleTaskAtLine, wrap, type Edit } from '../lib/editing';
 import { renderMarkdown } from '../lib/markdown';
 import { resolveByName, resolveRelative } from '../lib/resolve';
 import { Dictation, describeDictationError, dictationSupported } from '../lib/dictation';
+import { strokesFromSvg } from '../ink/svgInk';
 import { cls, Empty } from './common';
-import { FileHeader } from './FileHeader';
+import { FileHeader, FileStatus } from './FileHeader';
 import { formatDuration, itemKind } from './format';
 import { PageButtons } from './PageButtons';
 import { kindOf } from '../model/fileTypes';
 
-export function NoteEditor({ item }: { item: LocalItem }) {
+/** `heading`: la nota va dentro de otra vista (la transcripción de un audio), con un encabezado más simple. */
+export function NoteEditor({ item, heading }: { item: LocalItem; heading?: string }) {
   const s = useServices();
   const { engine, store } = s;
   const isMd = itemKind(item) === 'markdown';
+  const hasView = isMd || !!heading;
   const settings = useApp((st) => st.settings);
   const toast = useApp((st) => st.toast);
   const openDialog = useApp((st) => st.openDialog);
@@ -78,7 +82,7 @@ export function NoteEditor({ item }: { item: LocalItem }) {
         savedRef.current = t;
         textRef.current = t;
         setText(t);
-        setMode(!isMd || !t.trim() || finePointer ? 'edit' : 'view');
+        setMode(!hasView || !t.trim() || (finePointer && !heading) ? 'edit' : 'view');
       })
       .catch((e) => alive && setError(e instanceof OfflineError ? 'offline' : String((e as Error)?.message ?? e)));
     return () => {
@@ -173,8 +177,13 @@ export function NoteEditor({ item }: { item: LocalItem }) {
   useLayoutEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
+    // Al medir, el cuadro se encoge un instante y la hoja perdería su desplazamiento: se conserva,
+    // para que una nota larga no salte mientras se escribe.
+    const scroller = scrollRef.current;
+    const top = scroller?.scrollTop ?? 0;
     ta.style.height = 'auto';
     ta.style.height = `${ta.scrollHeight}px`;
+    if (scroller) scroller.scrollTop = top;
     if (pendingSel.current) {
       ta.setSelectionRange(pendingSel.current.start, pendingSel.current.end);
       pendingSel.current = null;
@@ -305,6 +314,34 @@ export function NoteEditor({ item }: { item: LocalItem }) {
     });
   };
 
+  /** Dibujo nuevo: se enlaza en la nota con su primer guardado, así no se pierde si la app se cierra. */
+  const addDrawing = () => {
+    let snippet = '';
+    let before = '';
+    let after = '';
+    openDialog({
+      type: 'drawing',
+      create: async (blob) => {
+        const { item: file, path } = await saveAttachment(s, item, blob, 'dibujo');
+        snippet = `![Dibujo](${path})`;
+        before = textRef.current;
+        apply(insertParagraph(before, sel().end, snippet));
+        after = textRef.current;
+        // Al volver se ve la nota con el dibujo, no su enlace.
+        setMode('view');
+        // El enlace se guarda de una vez: si la app se cierra ahora, el dibujo no queda suelto.
+        await flush();
+        return file.lid;
+      },
+      // Se borró todo lo dibujado: la nota queda como estaba.
+      onDiscard: (lid) => {
+        void engine.remove(lid);
+        change(textRef.current === after ? before : textRef.current.replace(snippet, ''));
+        setMode('edit');
+      },
+    });
+  };
+
   // ---- dictado ----
   const toggleDictation = () => {
     if (dictation.current?.running) {
@@ -344,7 +381,7 @@ export function NoteEditor({ item }: { item: LocalItem }) {
   if (error) {
     return (
       <div className="viewer">
-        <FileHeader item={item} />
+        {!heading && <FileHeader item={item} />}
         {error === 'offline' ? (
           <Empty title="Esta nota todavía no está en este dispositivo">Conéctate a internet para abrirla; después quedará disponible sin conexión.</Empty>
         ) : (
@@ -355,28 +392,69 @@ export function NoteEditor({ item }: { item: LocalItem }) {
   }
 
   const readOnly = !item.canEdit;
+  const headButtons = (
+    <>
+      <PageButtons target={scrollRef} inline />
+      {dictationSupported() && !readOnly && !heading && (
+        <button className={cls('icon-btn', listening && 'is-on')} onClick={toggleDictation} aria-pressed={listening} aria-label={listening ? 'Detener dictado' : 'Dictar'}>
+          {listening ? <MicOff size={21} /> : <Mic size={21} />}
+        </button>
+      )}
+      {hasView && mode && (
+        <button
+          className="icon-btn mode-btn"
+          onClick={() => {
+            void flush();
+            setMode(mode === 'edit' ? 'view' : 'edit');
+          }}
+          aria-label={mode === 'edit' ? 'Ver nota' : 'Editar nota'}
+          title={mode === 'edit' ? 'Ver' : 'Editar'}
+        >
+          {mode === 'edit' ? <BookOpen size={21} /> : <Pencil size={21} />}
+        </button>
+      )}
+    </>
+  );
   return (
     <div className={cls('viewer', 'note-viewer', `mode-${mode}`)}>
-      <FileHeader item={item} saving={saving}>
-        {dictationSupported() && !readOnly && (
-          <button className={cls('icon-btn', listening && 'is-on')} onClick={toggleDictation} aria-pressed={listening} aria-label={listening ? 'Detener dictado' : 'Dictar'}>
-            {listening ? <MicOff size={21} /> : <Mic size={21} />}
-          </button>
-        )}
-        {isMd && mode && (
-          <button
-            className="icon-btn mode-btn"
+      {heading ? (
+        <header className="file-head is-inner">
+          <h2 className="file-title plain">{heading}</h2>
+          <FileStatus item={item} saving={saving} />
+          {headButtons}
+        </header>
+      ) : (
+        <FileHeader item={item} saving={saving}>
+          {headButtons}
+        </FileHeader>
+      )}
+      {mode === 'edit' && isMd && !readOnly && (
+        <div className="fmt-bar" role="toolbar" aria-label="Formato">
+          <FmtBtn label="Dibujar" onClick={addDrawing} icon={<PenLine size={20} />} />
+          <FmtBtn label="Tomar foto" onClick={() => void addPhoto(true)} icon={<Camera size={20} />} />
+          <FmtBtn label="Insertar imagen" onClick={() => void addPhoto(false)} icon={<ImagePlus size={20} />} />
+          <FmtBtn label="Grabar audio" onClick={() => void addAudio()} icon={<AudioLines size={20} />} />
+          <span className="fmt-sep" aria-hidden="true" />
+          <FmtBtn label="Tarea" onClick={() => apply(toggleLinePrefix(textRef.current, sel().start, sel().end, '- [ ] '))} icon={<ListTodo size={20} />} />
+          <FmtBtn label="Lista" onClick={() => apply(toggleLinePrefix(textRef.current, sel().start, sel().end, '- '))} icon={<List size={20} />} />
+          <FmtBtn label="Título" onClick={() => apply(toggleLinePrefix(textRef.current, sel().start, sel().end, '# '))} icon={<Heading size={20} />} />
+          <FmtBtn label="Negrita" onClick={() => apply(wrap(textRef.current, sel().start, sel().end, '**'))} icon={<Bold size={20} />} />
+          <FmtBtn label="Cursiva" onClick={() => apply(wrap(textRef.current, sel().start, sel().end, '*'))} icon={<Italic size={20} />} />
+          <FmtBtn label="Cita" onClick={() => apply(toggleLinePrefix(textRef.current, sel().start, sel().end, '> '))} icon={<Quote size={20} />} />
+          <FmtBtn label="Código" onClick={() => apply(wrap(textRef.current, sel().start, sel().end, '`'))} icon={<Code size={20} />} />
+          <FmtBtn
+            label="Enlace"
             onClick={() => {
-              void flush();
-              setMode(mode === 'edit' ? 'view' : 'edit');
+              const { start, end } = sel();
+              const label = textRef.current.slice(start, end) || 'enlace';
+              const t = textRef.current.slice(0, start) + `[${label}](https://)` + textRef.current.slice(end);
+              const pos = start + label.length + 3;
+              apply({ text: t, start: pos, end: pos + 8 });
             }}
-            aria-label={mode === 'edit' ? 'Ver nota' : 'Editar nota'}
-            title={mode === 'edit' ? 'Ver' : 'Editar'}
-          >
-            {mode === 'edit' ? <BookOpen size={21} /> : <Pencil size={21} />}
-          </button>
-        )}
-      </FileHeader>
+            icon={<Link size={20} />}
+          />
+        </div>
+      )}
       <div className="note-scroll" ref={scrollRef}>
         <article className={cls('note-page', settings.ruled && !settings.eink && 'is-ruled', isMd ? 'is-md' : 'is-txt')}>
           {text === null || mode === null ? (
@@ -403,33 +481,6 @@ export function NoteEditor({ item }: { item: LocalItem }) {
         </article>
       </div>
       {interim && <div className="dictation-chip" aria-live="polite">{interim}</div>}
-      {mode === 'edit' && isMd && !readOnly && (
-        <div className="fmt-bar" role="toolbar" aria-label="Formato">
-          <FmtBtn label="Título" onClick={() => apply(toggleLinePrefix(textRef.current, sel().start, sel().end, '# '))} icon={<Heading size={20} />} />
-          <FmtBtn label="Negrita" onClick={() => apply(wrap(textRef.current, sel().start, sel().end, '**'))} icon={<Bold size={20} />} />
-          <FmtBtn label="Cursiva" onClick={() => apply(wrap(textRef.current, sel().start, sel().end, '*'))} icon={<Italic size={20} />} />
-          <FmtBtn label="Lista" onClick={() => apply(toggleLinePrefix(textRef.current, sel().start, sel().end, '- '))} icon={<List size={20} />} />
-          <FmtBtn label="Tarea" onClick={() => apply(toggleLinePrefix(textRef.current, sel().start, sel().end, '- [ ] '))} icon={<ListTodo size={20} />} />
-          <FmtBtn label="Cita" onClick={() => apply(toggleLinePrefix(textRef.current, sel().start, sel().end, '> '))} icon={<Quote size={20} />} />
-          <FmtBtn label="Código" onClick={() => apply(wrap(textRef.current, sel().start, sel().end, '`'))} icon={<Code size={20} />} />
-          <FmtBtn
-            label="Enlace"
-            onClick={() => {
-              const { start, end } = sel();
-              const label = textRef.current.slice(start, end) || 'enlace';
-              const t = textRef.current.slice(0, start) + `[${label}](https://)` + textRef.current.slice(end);
-              const pos = start + label.length + 3;
-              apply({ text: t, start: pos, end: pos + 8 });
-            }}
-            icon={<Link size={20} />}
-          />
-          <span className="fmt-sep" aria-hidden="true" />
-          <FmtBtn label="Tomar foto" onClick={() => void addPhoto(true)} icon={<Camera size={20} />} />
-          <FmtBtn label="Insertar imagen" onClick={() => void addPhoto(false)} icon={<ImagePlus size={20} />} />
-          <FmtBtn label="Grabar audio" onClick={() => void addAudio()} icon={<AudioLines size={20} />} />
-        </div>
-      )}
-      <PageButtons target={scrollRef} />
     </div>
   );
 }
@@ -450,19 +501,22 @@ function FmtBtn({ label, icon, onClick }: { label: string; icon: React.ReactNode
   );
 }
 
+const isSvg = (name: string) => /\.svg$/i.test(name);
 const AUDIO_RE = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|weba|webm)$/i;
 
 function Preview({ text, item, onToggleTask, onEdit }: { text: string; item: LocalItem; onToggleTask: (line: number) => void; onEdit: () => void }) {
   const { engine, store } = useServices();
+  const openDialog = useApp((s) => s.openDialog);
+  const version = useApp((s) => s.version);
   const ref = useRef<HTMLDivElement>(null);
   const html = renderMarkdown(text);
   const folder = item.parentLid ?? 'root';
+  const urls = useRef<string[]>([]);
 
   // Resuelve imágenes y audios relativos contra el árbol de Drive (copias locales o descarga).
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
-    const urls: string[] = [];
     let alive = true;
     const resolve = async (ref: string) => {
       if (ref.startsWith('tinta-embed:')) return resolveByName(store, folder, decodeURIComponent(ref.slice('tinta-embed:'.length)));
@@ -480,9 +534,10 @@ function Preview({ text, item, onToggleTask, onEdit }: { text: string; item: Loc
       const k = kindOf(target.name, target.mimeType);
       try {
         const blob = await engine.readBlob(target.lid);
+        const drawing = target.canEdit && isSvg(target.name) && strokesFromSvg(await blob.text()) !== null;
         if (!alive) return;
         const url = URL.createObjectURL(blob);
-        urls.push(url);
+        urls.current.push(url);
         if (k === 'audio') {
           const audio = document.createElement('audio');
           audio.controls = true;
@@ -491,6 +546,13 @@ function Preview({ text, item, onToggleTask, onEdit }: { text: string; item: Loc
         } else {
           img.src = url;
           img.dataset.lid = target.lid;
+          img.dataset.rev = String(target.rev);
+          if (drawing) {
+            const btn = Object.assign(document.createElement('button'), { type: 'button', className: 'draw-embed', title: 'Editar dibujo' });
+            btn.setAttribute('aria-label', 'Editar dibujo');
+            img.replaceWith(btn);
+            btn.append(img);
+          }
         }
       } catch {
         img.alt = `${img.alt || target.name} (sin conexión)`;
@@ -507,7 +569,7 @@ function Preview({ text, item, onToggleTask, onEdit }: { text: string; item: Loc
         const blob = await engine.readBlob(target.lid);
         if (!alive) return;
         const url = URL.createObjectURL(blob);
-        urls.push(url);
+        urls.current.push(url);
         const wrapEl = document.createElement('span');
         wrapEl.className = 'audio-embed';
         const audio = document.createElement('audio');
@@ -522,9 +584,24 @@ function Preview({ text, item, onToggleTask, onEdit }: { text: string; item: Loc
     });
     return () => {
       alive = false;
-      urls.forEach((u) => URL.revokeObjectURL(u));
+      urls.current.forEach((u) => URL.revokeObjectURL(u));
+      urls.current = [];
     };
   }, [html, engine, store, folder]);
+
+  // Un dibujo o una imagen que cambió (aquí o en otro dispositivo) se vuelve a cargar en su sitio.
+  useEffect(() => {
+    ref.current?.querySelectorAll<HTMLImageElement>('img[data-rev]').forEach(async (img) => {
+      const cur = await store.getItem(img.dataset.lid!);
+      if (!cur || String(cur.rev) === img.dataset.rev) return;
+      img.dataset.rev = String(cur.rev);
+      const blob = await engine.readBlob(cur.lid).catch(() => null);
+      if (!blob || !img.isConnected) return;
+      const url = URL.createObjectURL(blob);
+      urls.current.push(url);
+      img.src = url;
+    });
+  }, [version, engine, store]);
 
   const onClick = async (e: React.MouseEvent) => {
     const t = e.target as HTMLElement;
@@ -532,6 +609,11 @@ function Preview({ text, item, onToggleTask, onEdit }: { text: string; item: Loc
       e.preventDefault();
       const line = Number(t.dataset.line);
       if (line >= 0) onToggleTask(line);
+      return;
+    }
+    const drawing = t.closest('.draw-embed')?.querySelector('img');
+    if (drawing?.dataset.lid) {
+      openDialog({ type: 'drawing', lid: drawing.dataset.lid });
       return;
     }
     const img = t.closest('img[data-lid]') as HTMLImageElement | null;

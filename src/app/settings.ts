@@ -13,6 +13,8 @@ export interface Settings {
   noteSize: number;
   /** Plantilla para notas a mano nuevas. */
   template: 'rayado' | 'cuadriculado' | 'puntos' | 'blanco';
+  /** En pantallas anchas, mostrar la lista de archivos al lado de la nota abierta. */
+  fileList: boolean;
   /** Carpeta elegida la última vez al guardar algo compartido. */
   lastShareFolder?: string;
 }
@@ -29,6 +31,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sort: 'name',
   noteSize: 18,
   template: 'rayado',
+  fileList: false,
 };
 
 export function loadSettings(): Settings {

@@ -31,6 +31,7 @@ import { RecorderSheet } from './Recorder';
 import { SettingsSheet } from './Settings';
 import { ShareSheet } from './ShareSheet';
 import { FolderBrowser } from './FolderBrowser';
+import { DrawingDialog } from './DrawingDialog';
 
 export function Dialogs() {
   const dialog = useApp((s) => s.dialog);
@@ -60,6 +61,8 @@ export function Dialogs() {
       return <SyncSheet onClose={onClose} />;
     case 'share':
       return <ShareSheet onClose={onClose} />;
+    case 'drawing':
+      return <DrawingDialog lid={dialog.lid} create={dialog.create} onDiscard={dialog.onDiscard} onClose={onClose} />;
   }
 }
 

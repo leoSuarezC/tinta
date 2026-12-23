@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ServicesContext, setMode, saveClientId, type AppConfig, type Services } from './services';
 import { go, initRouter, useApp } from './state';
-import { flushAll, msSinceInput, reauthHeld, useMediaQuery, WIDE_QUERY } from './hooks';
+import { flushAll, msSinceInput, PausedContext, reauthHeld, useMediaQuery, WIDE_QUERY } from './hooks';
 import { createInk, createNote } from './actions';
 import { describeAuthError, GoogleAuth } from '../auth/googleAuth';
 import { ROOT_LID } from '../sync/SyncEngine';
@@ -110,6 +110,7 @@ function Main({ services }: { services: Services }) {
   const route = useApp((s) => s.route);
   const status = useApp((s) => s.status);
   const wide = useMediaQuery(WIDE_QUERY);
+  const listOpen = useApp((s) => s.settings.fileList);
   const file = route.file;
 
   // Estado de sincronización → interfaz
@@ -204,11 +205,20 @@ function Main({ services }: { services: Services }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const showExplorer = wide || !file;
+  // La nota abierta ocupa toda la pantalla; en pantallas anchas se puede poner la lista al lado.
+  const split = wide && listOpen && !!file;
+  const covered = !!file && !split;
+  // La carpeta tapada sigue montada: al volver está en el mismo punto, sin recargar las tarjetas.
+  // Si la app abre directo en una nota, la carpeta no se carga hasta que se muestra.
+  const listShown = useRef(false);
+  if (!covered) listShown.current = true;
   return (
-    <div className={cls('shell', file && 'has-file', wide && 'is-wide')}>
-      {showExplorer && <Explorer />}
-      {/* Sin archivo abierto, la carpeta ocupa toda la pantalla (más tarjetas a la vista). */}
+    <div className={cls('shell', split && 'is-split', wide && 'is-wide')}>
+      {listShown.current && (
+        <PausedContext.Provider value={covered}>
+          <Explorer covered={covered} />
+        </PausedContext.Provider>
+      )}
       {file && (
         <main className="pane">
           <FileView lid={file} />

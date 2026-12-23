@@ -225,10 +225,13 @@ code {
   color: var(--ink);
   flex: none;
 }
-.icon-btn:hover:not(:disabled) {
-  background: var(--paper-3);
+/* Solo con mouse: en pantallas táctiles el "hover" se queda pegado al último botón tocado. */
+@media (hover: hover) {
+  .icon-btn:hover:not(:disabled, .is-on) {
+    background: var(--paper-3);
+  }
 }
-.icon-btn:active:not(:disabled) {
+.icon-btn:active:not(:disabled, .is-on) {
   background: var(--rule);
 }
 .icon-btn:disabled {
@@ -251,12 +254,13 @@ code {
 .icon-btn.labeled {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   padding: 0 12px;
   font-weight: 600;
   font-size: 15px;
 }
-:root[data-eink='1'] .icon-btn:hover:not(:disabled) {
+:root[data-eink='1'] .icon-btn:hover:not(:disabled, .is-on) {
   background: transparent;
 }
 :root[data-eink='1'] .icon-btn.is-on {
@@ -345,6 +349,7 @@ code {
 
 /* ───────────────────────── Estructura ───────────────────────── */
 .shell {
+  position: relative;
   height: 100%;
   display: flex;
   overflow: hidden;
@@ -367,39 +372,46 @@ code {
   border-right: 2px solid #000;
 }
 /* Escritorio sin archivo abierto: la carpeta a pantalla completa. */
-.shell.is-wide:not(.has-file) .explorer {
+.shell.is-wide:not(.is-split) .explorer {
   flex: 1;
   width: auto;
   background: var(--paper);
   border-right: 0;
 }
-.shell.is-wide:not(.has-file) .cards {
+.shell.is-wide:not(.is-split) .cards {
   --card-min: 210px;
   --card-gap: 16px;
   gap: 16px;
   padding-inline: 24px;
 }
-.shell.is-wide:not(.has-file) .rows {
+.shell.is-wide:not(.is-split) .rows {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 10px 16px;
   padding: 8px 24px 0;
 }
-.shell.is-wide:not(.has-file) .rows .row {
+.shell.is-wide:not(.is-split) .rows .row {
   border: 1px solid var(--rule);
   border-radius: var(--radius);
   overflow: hidden;
 }
-.shell.is-wide:not(.has-file) .rows .row-side {
+.shell.is-wide:not(.is-split) .rows .row-side {
   min-width: 0;
 }
-.shell.is-wide:not(.has-file) .rows + .cards {
+.shell.is-wide:not(.is-split) .rows + .cards {
   padding-top: 18px;
 }
-:root[data-eink='1'] .shell.is-wide:not(.has-file) .rows .row {
+:root[data-eink='1'] .shell.is-wide:not(.is-split) .rows .row {
   border: 2px solid #000;
 }
+/* Con una nota encima, la carpeta conserva su sitio (y su desplazamiento) sin verse. */
+.explorer.is-covered {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
 .pane {
+  container: pane / inline-size;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -945,7 +957,7 @@ mark {
   z-index: 4;
 }
 
-/* Botones de página (e-ink) */
+/* Botones de página (e-ink): sobre la carpeta; en las notas van en el encabezado. */
 .page-btns {
   position: absolute;
   right: 10px;
@@ -962,11 +974,9 @@ mark {
   border: 2px solid #000;
   border-radius: 50%;
 }
-.viewer .page-btns {
-  bottom: 16px;
-}
-.note-viewer .page-btns {
-  bottom: 76px;
+.page-btns-inline {
+  display: flex;
+  flex: none;
 }
 
 /* ───────────────────────── Sincronización ───────────────────────── */
@@ -1528,6 +1538,22 @@ mark {
   font-size: 18px;
   font-weight: 700;
 }
+.file-title.plain {
+  padding: 6px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Encabezado de una nota que va dentro de otra vista (la transcripción de un audio). */
+.file-head.is-inner {
+  min-height: 52px;
+  padding-block: 4px;
+  padding-left: 12px;
+  background: var(--paper-2);
+}
+.file-head.is-inner .file-title {
+  font-size: 16px;
+}
 .title-btn {
   max-width: 100%;
   padding: 6px 8px;
@@ -1575,6 +1601,12 @@ mark {
     display: none;
   }
 }
+/* Al leer un cuaderno el encabezado lleva también el zoom: queda solo la gota. */
+@container pane (max-width: 759px) {
+  .ink-viewer:not(.is-drawing) .file-status-text {
+    display: none;
+  }
+}
 
 /* ── Nota: una hoja de cuaderno ── */
 .note-scroll {
@@ -1585,10 +1617,14 @@ mark {
 }
 .note-page {
   position: relative;
-  max-width: 50rem;
   min-height: 100%;
-  margin: 0 auto;
-  padding: 14px 18px 30vh 54px;
+  padding: 14px 18px max(32px, env(safe-area-inset-bottom)) 54px;
+}
+/* Al escribir, toda la hoja es del cuadro de texto: se puede tocar en cualquier parte. */
+.mode-edit .note-page {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
 }
 .note-page::before {
   content: '';
@@ -1617,10 +1653,11 @@ mark {
 }
 .note-text {
   display: block;
+  flex: 1 0 auto;
   width: 100%;
-  min-height: calc(100dvh - 200px);
   margin: 0;
-  padding: 0;
+  /* Aire al final, para no escribir siempre pegado al borde o al teclado. */
+  padding: 0 0 30vh;
   border: 0;
   outline: none;
   resize: none;
@@ -1641,12 +1678,11 @@ mark {
 .note-text::placeholder {
   color: var(--ink-3);
 }
-/* Renglones alineados con cada línea de texto. */
-.note-page.is-ruled .note-text {
+/* Renglones de borde a borde, alineados con cada línea de texto. */
+.mode-edit .note-page.is-ruled {
   background-image: linear-gradient(to bottom, transparent calc(var(--lh) - 1px), var(--rule) calc(var(--lh) - 1px));
   background-size: 100% var(--lh);
   background-origin: content-box;
-  background-clip: content-box;
 }
 .note-loading {
   min-height: 60vh;
@@ -1783,6 +1819,42 @@ mark {
   width: 100%;
   background: var(--paper-3);
 }
+.draw-embed {
+  position: relative;
+  display: block;
+  max-width: 100%;
+  margin: 0.6em 0;
+  padding: 0;
+  border: 1.5px solid var(--rule);
+  border-radius: 8px;
+  background: #fff;
+  line-height: 0;
+}
+.draw-embed img {
+  margin: 0;
+  cursor: pointer;
+}
+/* Lápiz en la esquina: se puede editar. */
+.draw-embed::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 30px;
+  height: 30px;
+  border: 1.5px solid #9fb2d4;
+  border-radius: 50%;
+  background: #fff
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2319203a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 21h8'/%3E%3Cpath d='M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z'/%3E%3C/svg%3E")
+    center / 16px no-repeat;
+}
+.draw-embed:hover {
+  border-color: var(--ink-2);
+}
+:root[data-eink='1'] .draw-embed,
+:root[data-eink='1'] .draw-embed::after {
+  border: 2px solid #000;
+}
 .md table {
   border-collapse: collapse;
   margin: 0.8em 0;
@@ -1833,16 +1905,15 @@ mark {
   text-align: left;
 }
 
-/* Barra de formato (encima del teclado) */
+/* Barra de formato (arriba, debajo del encabezado) */
 .fmt-bar {
   display: flex;
   align-items: center;
   gap: 2px;
   padding: 4px 8px;
-  padding-bottom: max(4px, env(safe-area-inset-bottom));
   overflow-x: auto;
   scrollbar-width: none;
-  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
   background: var(--paper-2);
 }
 .fmt-bar .icon-btn {
@@ -1857,12 +1928,12 @@ mark {
 }
 :root[data-eink='1'] .fmt-bar {
   background: #fff;
-  border-top: 2px solid #000;
+  border-bottom: 2px solid #000;
 }
 .dictation-chip {
   position: absolute;
   left: 50%;
-  bottom: 68px;
+  bottom: max(16px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
   max-width: calc(100% - 32px);
   padding: 8px 14px;
@@ -1933,6 +2004,8 @@ mark {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* El ancho no cambia al aparecer la barra: si no, el ajuste de la hoja oscilaría. */
+  scrollbar-gutter: stable;
   background: color-mix(in srgb, var(--paper-3) 70%, var(--paper-2));
   touch-action: none;
   overscroll-behavior: contain;
@@ -1947,10 +2020,9 @@ mark {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
   width: max-content;
   min-width: 100%;
-  padding: 14px 8px 120px;
 }
 .ink-page {
   position: relative;
@@ -1973,36 +2045,24 @@ mark {
 .ink-viewer.is-drawing .ink-page {
   cursor: crosshair;
 }
-.add-page {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 48px;
-  padding: 0 18px;
-  border: 1.5px dashed var(--rule-strong);
-  border-radius: 12px;
-  background: var(--paper);
-  color: var(--ink);
-  font-weight: 600;
-}
-:root[data-eink='1'] .add-page {
-  border: 2px dashed #000;
-}
 .ink-loading {
   padding: 40px;
   text-align: center;
   color: var(--ink-2);
 }
 .zoom-ctl {
-  position: absolute;
-  left: 12px;
-  bottom: max(12px, env(safe-area-inset-bottom));
+  flex: none;
   display: flex;
   align-items: center;
-  border-radius: 12px;
-  background: var(--paper);
-  box-shadow: var(--lift);
-  z-index: 3;
+}
+/* Siempre a la vista, aunque la barra se desplace en una pantalla angosta. */
+.ink-tools .zoom-ctl {
+  position: sticky;
+  right: -8px;
+  margin-left: auto;
+  padding-right: 8px;
+  margin-right: -8px;
+  background: inherit;
 }
 .zoom-value {
   min-width: 56px;
@@ -2012,13 +2072,10 @@ mark {
   font-weight: 700;
   font-size: 14px;
 }
-:root[data-eink='1'] .zoom-ctl {
-  border: 2px solid #000;
-}
 .ink-note {
   position: absolute;
   left: 50%;
-  bottom: 70px;
+  bottom: max(16px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
   padding: 8px 14px;
   border-radius: 10px;
@@ -2028,13 +2085,23 @@ mark {
   max-width: calc(100% - 32px);
 }
 
+/* Dibujo de una nota: ocupa toda la ventana, encima de la nota. */
+.drawing-cover {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  outline: none;
+}
+
 /* Imagen, audio, video, otros */
 .image-stage {
   flex: 1;
   min-height: 0;
   display: grid;
   place-items: center;
-  padding: 12px;
   overflow: auto;
   background: color-mix(in srgb, var(--paper-3) 70%, var(--paper-2));
 }
@@ -2042,11 +2109,34 @@ mark {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  border-radius: 6px;
-  box-shadow: 0 6px 18px -10px rgba(10, 15, 40, 0.4);
+}
+/* Un dibujo es vectorial: se agranda hasta llenar la pantalla. */
+.image-stage.is-drawing {
+  background: #fff;
+}
+.image-stage.is-drawing img {
+  width: 100%;
+  height: 100%;
 }
 :root[data-eink='1'] .image-stage {
   background: #fff;
+}
+/* Audio y su transcripción: uno debajo del otro, o lado a lado si hay espacio. */
+.media-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.media-side {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.media-side > .empty {
+  margin: auto;
 }
 .media-stage {
   flex: 1;
@@ -2083,6 +2173,47 @@ mark {
 }
 .media-card .btn-row {
   justify-content: center;
+}
+.media-body.has-side .media-stage {
+  flex: none;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+.media-body.has-side .media-card {
+  max-width: none;
+}
+/* El nombre ya está en el encabezado: arriba queda solo el reproductor. */
+.media-body.has-side .media-card > svg,
+.media-body.has-side .media-name {
+  display: none;
+}
+.media-body.has-side .media-meta {
+  margin-bottom: 8px;
+}
+@container pane (min-width: 900px) {
+  .media-body.has-side {
+    flex-direction: row;
+  }
+  .media-body.has-side .media-stage {
+    width: clamp(340px, 28%, 460px);
+    padding: 28px 20px;
+    align-items: start;
+    border-bottom: 0;
+    border-right: 1px solid var(--rule);
+  }
+  .media-body.has-side .media-card > svg,
+  .media-body.has-side .media-name {
+    display: revert;
+  }
+}
+:root[data-eink='1'] .media-body.has-side .media-stage {
+  border-color: #000;
+  border-width: 0 0 2px;
+}
+@container pane (min-width: 900px) {
+  :root[data-eink='1'] .media-body.has-side .media-stage {
+    border-width: 0 2px 0 0;
+  }
 }
 
 /* Grabadora */

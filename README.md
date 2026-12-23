@@ -4,15 +4,17 @@ Notas, escritura a mano, audios, fotos y PDF guardados en **una carpeta de tu Go
 
 | Teléfono | A mano | Boox (modo e-ink) | Computador |
 |---|---|---|---|
-| ![Nota en el teléfono](docs/telefono.png) | ![Nota a mano](docs/a-mano.png) | ![Modo e-ink](docs/boox.png) | ![Computador](docs/escritorio.png) |
+| ![Nota con un dibujo en el teléfono](docs/telefono.png) | ![Nota a mano](docs/a-mano.png) | ![Modo e-ink](docs/boox.png) | ![Audio con su transcripción en el computador](docs/escritorio.png) |
 
 ## Qué hace
 
 - Muestra **todo** lo que hay en la carpeta que elijas (por ejemplo `🖋Notes`): subcarpetas, notas `.md` y `.txt`, imágenes, PDF, audios, videos y cualquier otro archivo.
-- **Notas en Markdown** con títulos, listas que continúan solas, tareas con casillas, enlaces, fotos y audios dentro de la nota. Los `.txt` se editan como texto plano.
+- **Notas en Markdown** con títulos, listas que continúan solas, tareas con casillas, enlaces, fotos, audios y **dibujos** dentro de la nota. Los `.txt` se editan como texto plano.
+- La nota abierta **ocupa toda la pantalla**, con las herramientas arriba.
 - **Escritura a mano** con presión del lápiz (S Pen, lápiz del Boox o mouse). Las notas a mano se guardan como **PDF**: se ven igual en Drive, en el lector del Boox o en cualquier visor, y en Tinta se siguen editando trazo por trazo.
 - **Anotar PDF** existentes y **anotar o girar imágenes**.
 - **Grabar audio** (nota de voz suelta o dentro de una nota) y **dictado por voz**.
+- **Transcripción junto al audio**: si hay una nota con el mismo nombre del audio, su texto se ve al lado y se puede corregir mientras suena. (Tinta no transcribe: la nota la escribes tú o la crea otra herramienta.)
 - **Compartir a Tinta** desde cualquier app de Android (un PDF, una foto, un enlace, un texto) para guardarlo en la carpeta que elijas.
 - **Sin conexión**: todo se guarda primero en el dispositivo y se sube a Drive cuando vuelve internet.
 - **Modo e-ink** para el Boox: blanco y negro puro, sin animaciones, botones para pasar página y "solo lápiz" (la palma no raya).
@@ -21,11 +23,11 @@ Notas, escritura a mano, audios, fotos y PDF guardados en **una carpeta de tu Go
 
 | Archivo | En Tinta |
 |---|---|
-| `.md`, `.markdown` | Editar y leer con formato; casillas, imágenes y audios embebidos |
+| `.md`, `.markdown` | Editar y leer con formato; casillas, imágenes, audios y dibujos embebidos |
 | `.txt` y otros de texto (`.csv`, `.json`…) | Editar como texto plano |
 | PDF | Leer, escribir y resaltar encima, agregar páginas a los cuadernos |
-| Imágenes | Ver, anotar, girar |
-| Audio y video | Reproducir |
+| Imágenes | Ver, anotar, girar; los dibujos hechos en Tinta se siguen editando |
+| Audio y video | Reproducir, con su transcripción al lado si existe |
 | Documentos de Google (Docs, Sheets…) | Abrir en Drive |
 | Cualquier otro | Renombrar, mover, destacar, descargar, abrir en Drive |
 
@@ -82,7 +84,7 @@ Abre la dirección, toca **Conectar Google Drive**, elige tu cuenta y da permiso
 
 ## Instalar en cada dispositivo
 
-**Samsung Galaxy Z Fold (Android)**: abre la dirección en Chrome → menú **⋮ → Instalar app** (o "Agregar a la pantalla principal"). Abierto, el Fold muestra la lista y la nota lado a lado; cerrado, una pantalla a la vez.
+**Samsung Galaxy Z Fold (Android)**: abre la dirección en Chrome → menú **⋮ → Instalar app** (o "Agregar a la pantalla principal"). La nota ocupa toda la pantalla; con el Fold abierto, un botón arriba deja la lista al lado.
 
 **Onyx Boox Note2 (Android 9)**:
 1. Activa Google Play en los ajustes del Boox si no lo has hecho e instala **Chrome** desde la Play Store. Úsalo en vez del navegador de Onyx, porque con navegadores integrados el inicio de sesión de Google puede fallar.
@@ -99,8 +101,12 @@ Abre la dirección, toca **Conectar Google Drive**, elige tu cuenta y da permiso
 - **Mantén presionado** un archivo (o clic derecho, o **⋮**) para abrir, renombrar, mover, destacar, descargar, abrir en Drive o eliminar.
 - **Buscar** encuentra por nombre y dentro del texto de las notas, sin importar tildes ("cafe" encuentra "Café"). En el computador, la tecla `/` enfoca la búsqueda.
 - **Ordenar** por nombre o por recientes con el botón sobre la lista.
-- En una nota: **📖/✏️** cambia entre leer y editar; el micrófono dicta (di "nueva línea", "nuevo párrafo" o "punto y aparte"); la barra de abajo da formato e inserta fotos y audios. Las fotos y audios de una nota se guardan en una subcarpeta `_adjuntos` junto a la nota. Ctrl+B, Ctrl+I y Ctrl+S funcionan en el teclado.
-- En un PDF: **Anotar** muestra el lápiz, el resaltador y el borrador. El botón lateral del lápiz también borra. Deshacer y rehacer con los botones o Ctrl+Z / Ctrl+Y. Con dos dedos haces zoom; con Ctrl+rueda en el computador.
+- En una nota: **📖/✏️** cambia entre leer y editar; el micrófono dicta (di "nueva línea", "nuevo párrafo" o "punto y aparte"); la barra de arriba inserta dibujos, fotos y audios, y da formato. Todo eso se guarda en una subcarpeta `_adjuntos` junto a la nota. Ctrl+B, Ctrl+I y Ctrl+S funcionan en el teclado.
+- **Dibujar** en una nota: el lápiz de la barra abre una hoja en blanco; al terminar, el dibujo queda en la nota. Tócalo cuando estés leyendo para seguir editándolo.
+- En pantallas anchas la nota también ocupa todo; el botón junto a **Volver** muestra u oculta la lista de archivos.
+- En un cuaderno siempre hay una hoja en blanco al final: escribe en ella y aparece la siguiente.
+- **Transcripciones**: dale a la nota el mismo nombre del audio (`Reunión.m4a` y `Reunión.md`). Puede estar en la misma carpeta o en otra.
+- En un PDF: **Anotar** muestra el lápiz, el resaltador y el borrador. El botón lateral del lápiz también borra. Deshacer y rehacer con los botones o Ctrl+Z / Ctrl+Y. Con dos dedos haces zoom; con Ctrl+rueda en el computador. Toca el porcentaje para ver la hoja completa o volver a llenar el ancho.
 - **Compartir**: desde la galería, el lector del Boox o el navegador, **Compartir → Tinta** y elige la carpeta. Por ejemplo: escribes en las notas del Boox, exportas a PDF y lo compartes a Tinta para tenerlo en Drive.
 - Accesos directos del ícono (mantener presionado el ícono de la app): nueva nota, nota a mano, grabar audio.
 
@@ -146,7 +152,7 @@ Estructura:
 - `src/drive/GoogleDrive.ts` — cliente REST de Drive v3 (subidas multipart y reanudables, reintentos). `FakeDrive.ts` simula Drive para pruebas y modo demo.
 - `src/auth/googleAuth.ts` — OAuth de Google por redirección, con renovación silenciosa.
 - `src/db/db.ts` — base local en IndexedDB.
-- `src/ink/` — modelo de trazos (perfect-freehand) y lectura/escritura de anotaciones `/Ink` en PDF (pdf-lib); `pdfjs.ts` carga pdf.js (versión *legacy*, compatible con Chrome 138).
+- `src/ink/` — modelo de trazos (perfect-freehand), lectura/escritura de anotaciones `/Ink` en PDF (pdf-lib) y dibujos en SVG (`svgInk.ts`); `pdfjs.ts` carga pdf.js (versión *legacy*, compatible con Chrome 138).
 - `src/ui/` — interfaz (React). `src/sw.ts` — service worker (sin conexión y "Compartir a Tinta").
 
 Tipografías: [Atkinson Hyperlegible Next](https://www.brailleinstitute.org/freefont/) y [Literata](https://github.com/googlefonts/literata), ambas con licencia SIL Open Font License (ver `src/fonts/`).

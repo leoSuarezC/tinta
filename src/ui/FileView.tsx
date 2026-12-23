@@ -1,22 +1,22 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Download, ExternalLink, PenLine, RotateCw } from 'lucide-react';
 import { useServices } from '../app/services';
-import { useItem, useObjectUrl } from '../app/hooks';
+import { useItem, useObjectUrl, useQuery, useReplacedKey } from '../app/hooks';
 import { go, useApp } from '../app/state';
 import { downloadBlob, driveUrl } from '../app/actions';
 import type { LocalItem } from '../db/db';
 import { OfflineError } from '../drive/types';
-import { formatBytes } from '../model/fileTypes';
+import { baseName, formatBytes } from '../model/fileTypes';
 import { rotateImage } from '../lib/images';
+import { findTranscript } from '../lib/transcript';
+import { strokesFromSvg } from '../ink/svgInk';
 import { ROOT_LID } from '../sync/SyncEngine';
-import { Empty, KindIcon } from './common';
+import { cls, Empty, KindIcon } from './common';
 import { FileHeader } from './FileHeader';
 import { fullDate, itemKind, KIND_LABEL } from './format';
 import { NoteEditor } from './NoteEditor';
 import type { InkSource } from './InkEditor';
-
-// El editor de tinta (pdf.js + pdf-lib) se carga solo cuando se abre un PDF o se anota una imagen.
-const InkEditor = lazy(() => import('./InkEditor').then((m) => ({ default: m.InkEditor })));
+import { InkEditor } from './inkLazy';
 
 function InkLoading({ item }: { item: LocalItem }) {
   return (
@@ -71,26 +71,19 @@ const approved = new Set<string>();
 function LargeFileGate({ item, onApprove }: { item: LocalItem; onApprove: () => void }) {
   const link = driveUrl(item);
   return (
-    <div className="viewer">
-      <FileHeader item={item} />
-      <div className="media-stage">
-        <div className="media-card">
-          <KindIcon kind={itemKind(item)} size={40} />
-          <p className="media-name">{item.name}</p>
-          <p className="media-hint">Este archivo pesa {formatBytes(item.size)}. Para abrirlo aquí hay que descargarlo a este dispositivo.</p>
-          <div className="btn-row">
-            <button className="btn primary" onClick={onApprove}>
-              Descargar y abrir
-            </button>
-            {link && (
-              <a className="btn ghost" href={link} target="_blank" rel="noopener noreferrer">
-                <ExternalLink size={18} /> Abrir en Drive
-              </a>
-            )}
-          </div>
-        </div>
+    <MediaLayout item={item}>
+      <p className="media-hint">Este archivo pesa {formatBytes(item.size)}. Para abrirlo aquí hay que descargarlo a este dispositivo.</p>
+      <div className="btn-row">
+        <button className="btn primary" onClick={onApprove}>
+          Descargar y abrir
+        </button>
+        {link && (
+          <a className="btn ghost" href={link} target="_blank" rel="noopener noreferrer">
+            <ExternalLink size={18} /> Abrir en Drive
+          </a>
+        )}
       </div>
-    </div>
+    </MediaLayout>
   );
 }
 
@@ -112,13 +105,6 @@ function useBlob(item: LocalItem, reloadKey = 0) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.lid, reloadKey]);
   return { blob, error };
-}
-
-function useReplacedKey(lid: string) {
-  const { engine } = useServices();
-  const [key, setKey] = useState(0);
-  useEffect(() => engine.onContentReplaced((l) => l === lid && setKey((k) => k + 1)), [engine, lid]);
-  return key;
 }
 
 function LoadError({ item, error }: { item: LocalItem; error: string }) {
@@ -164,15 +150,29 @@ function ImageView({ item }: { item: LocalItem }) {
   const toast = useApp((st) => st.toast);
   const [busy, setBusy] = useState(false);
   // Fuente estable: si cambiara en cada render, el editor de tinta se reiniciaría a mitad de un dibujo.
-  const imageSource = useMemo<InkSource | null>(() => (blob ? { kind: 'image', blob } : null), [blob]);
+  const [source, setSource] = useState<InkSource | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setSource(null);
+    if (!blob) return;
+    if (/svg/.test(blob.type))
+      void blob.text().then((svg) => {
+        const strokes = strokesFromSvg(svg);
+        if (alive && strokes) setSource({ kind: 'drawing', strokes });
+      });
+    else if (!/gif/.test(blob.type)) setSource({ kind: 'image', blob });
+    return () => {
+      alive = false;
+    };
+  }, [blob]);
 
   if (error) return <LoadError item={item} error={error} />;
-  if (annotating && imageSource) {
+  if (annotating && source) {
     return (
       <Suspense fallback={<InkLoading item={item} />}>
         <InkEditor
           item={item}
-          source={imageSource}
+          source={source}
           onClose={() => {
             setAnnotating(false);
             setBump((b) => b + 1);
@@ -193,23 +193,26 @@ function ImageView({ item }: { item: LocalItem }) {
       setBusy(false);
     }
   };
-  const editable = item.canEdit && blob && !/svg|gif/.test(blob.type);
+  const editable = item.canEdit && source;
+  const drawing = source?.kind === 'drawing';
   return (
     <div className="viewer image-viewer">
       <FileHeader item={item}>
         {editable && (
           <>
-            <button className="icon-btn" onClick={rotate} disabled={busy} aria-label="Girar a la derecha" title="Girar">
-              <RotateCw size={21} />
-            </button>
-            <button className="icon-btn labeled" onClick={() => setAnnotating(true)} title="Dibujar sobre la imagen" aria-label="Anotar">
+            {!drawing && (
+              <button className="icon-btn" onClick={rotate} disabled={busy} aria-label="Girar a la derecha" title="Girar">
+                <RotateCw size={21} />
+              </button>
+            )}
+            <button className="icon-btn labeled" onClick={() => setAnnotating(true)} title={drawing ? 'Seguir dibujando' : 'Dibujar sobre la imagen'} aria-label={drawing ? 'Editar dibujo' : 'Anotar'}>
               <PenLine size={20} />
-              <span>Anotar</span>
+              <span>{drawing ? 'Editar' : 'Anotar'}</span>
             </button>
           </>
         )}
       </FileHeader>
-      <div className="image-stage">{url ? <img src={url} alt={item.name} /> : <div className="ink-loading">Abriendo…</div>}</div>
+      <div className={cls('image-stage', drawing && 'is-drawing')}>{url ? <img src={url} alt={item.name} /> : <div className="ink-loading">Abriendo…</div>}</div>
     </div>
   );
 }
@@ -217,21 +220,59 @@ function ImageView({ item }: { item: LocalItem }) {
 function MediaView({ item }: { item: LocalItem }) {
   const { blob, error } = useBlob(item);
   const url = useObjectUrl(blob);
+  if (error)
+    return (
+      <MediaLayout item={item}>
+        <p className="media-hint">{error === 'offline' ? 'Este archivo todavía no está en este dispositivo. Conéctate a internet para descargarlo.' : `No se pudo abrir: ${error}`}</p>
+      </MediaLayout>
+    );
+  if (!url) return <MediaLayout item={item}><div className="ink-loading">Cargando…</div></MediaLayout>;
+  return <MediaLayout item={item}>{itemKind(item) === 'video' ? <video src={url} controls playsInline /> : <audio src={url} controls preload="metadata" />}</MediaLayout>;
+}
+
+/**
+ * Audio o video y, al lado (o debajo, si la pantalla es angosta), su transcripción. La transcripción
+ * se ve aunque el audio no esté descargado, y se puede corregir mientras suena.
+ */
+function MediaLayout({ item, children }: { item: LocalItem; children: ReactNode }) {
+  const { store } = useServices();
   const kind = itemKind(item);
-  if (error) return <LoadError item={item} error={error} />;
+  const playable = kind === 'audio' || kind === 'video';
+  // null = buscando; undefined = no tiene.
+  const transcript = useQuery(
+    async () => (playable ? findTranscript(item, await store.allItems()) : undefined),
+    [item.lid, item.name, item.parentLid],
+    null as LocalItem | null | undefined,
+  );
+  const side = kind === 'audio' || !!transcript;
   return (
     <div className="viewer media-viewer">
       <FileHeader item={item} />
-      <div className="media-stage">
-        <div className="media-card">
-          <KindIcon kind={kind} size={40} />
-          <p className="media-name">{item.name}</p>
-          <p className="media-meta">
-            {formatBytes(item.size)}
-            {item.modifiedTime ? `, ${fullDate(item.modifiedTime)}` : ''}
-          </p>
-          {url ? kind === 'video' ? <video src={url} controls playsInline /> : <audio src={url} controls preload="metadata" /> : <div className="ink-loading">Cargando…</div>}
+      <div className={cls('media-body', side && 'has-side')}>
+        <div className="media-stage">
+          <div className="media-card">
+            <KindIcon kind={kind} size={40} />
+            <p className="media-name">{item.name}</p>
+            <p className="media-meta">
+              {formatBytes(item.size)}
+              {item.modifiedTime ? `, ${fullDate(item.modifiedTime)}` : ''}
+            </p>
+            {children}
+          </div>
         </div>
+        {side && (
+          <section className="media-side" aria-label="Transcripción">
+            {transcript ? (
+              <NoteEditor key={transcript.lid} item={transcript} heading="Transcripción" />
+            ) : (
+              transcript === undefined && (
+                <Empty title="Este audio todavía no tiene transcripción">
+                  Cuando haya una nota llamada «{baseName(item.name)}», su texto aparece aquí.
+                </Empty>
+              )
+            )}
+          </section>
+        )}
       </div>
     </div>
   );

@@ -100,6 +100,18 @@ export function insertAt(text: string, start: number, end: number, snippet: stri
   return { text: t, start: pos, end: pos };
 }
 
+/** Inserta un párrafo aparte después de la posición, fuera de la lista o el texto que la rodea. El cursor queda debajo. */
+export function insertParagraph(text: string, pos: number, snippet: string): Edit {
+  const before = text.slice(0, pos);
+  const after = text.slice(pos);
+  const above = before.trim() ? Math.max(0, 2 - /\n*$/.exec(before)![0].length) : 0;
+  const wanted = after.trim() ? 2 : 1;
+  const found = /^\n*/.exec(after)![0].length;
+  const ins = '\n'.repeat(above) + snippet + '\n'.repeat(Math.max(0, wanted - found));
+  const cursor = pos + ins.length + Math.min(found, wanted);
+  return { text: before + ins + after, start: cursor, end: cursor };
+}
+
 /** Sangría con Tab / Shift+Tab en listas. */
 export function indentLines(text: string, start: number, end: number, out: boolean): Edit {
   const first = lineBounds(text, start).start;

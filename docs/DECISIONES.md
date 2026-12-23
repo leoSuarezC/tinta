@@ -98,7 +98,7 @@ Registro de por qué Tinta es como es, para no deshacer algo sin conocer el moti
 
 ## D21 — Volver a Testing con un solo usuario de prueba (reemplaza parte de D20)
 - **Contexto (2026-11-20):** Leonardo prefirió que nadie más pueda siquiera autorizar la app, aunque el riesgo en producción era bajo (cada usuario solo ve su propio Drive).
-- **Decisión:** Google Auth Platform en **Testing**, con `elionxl900@gmail.com` como único usuario de prueba. Branding y dominios de D20 se conservan (sirven si algún día se vuelve a publicar).
+- **Decisión:** Google Auth Platform en **Testing**, con la cuenta personal de Leonardo como único usuario de prueba. Branding y dominios de D20 se conservan (sirven si algún día se vuelve a publicar).
 - **Costo:** Google exige volver a dar permiso cada 7 días (la app muestra "Reconectar").
 - **Riesgo que sigue:** quien controle la cuenta de GitHub controla el código que usa el token → la cuenta de GitHub debe tener verificación en dos pasos. Verificado 2026-11-20: 2FA activo en `leoSuarezC` (app autenticadora + GitHub Mobile).
 
@@ -106,6 +106,35 @@ Registro de por qué Tinta es como es, para no deshacer algo sin conocer el moti
 - **Contexto (2026-11-20):** Leonardo pidió que cada carpeta muestre una vista previa de sus archivos y que al tocarlos se abra el editor. Eligió cuadrícula de tarjetas (no lista con vista previa) y miniaturas de Drive para lo no descargado.
 - **Decisión:** subcarpetas siguen como filas arriba; archivos como tarjetas. Notas: texto local (ya se precargan). Imágenes: copia local si existe, si no miniatura de Drive. Cuadernos/PDF: miniatura de Drive; si hay cambios sin subir o Drive no tiene miniatura, se dibuja la primera página con pdf.js en el dispositivo (una a la vez, solo las tarjetas visibles). Las miniaturas de Drive se cargan en `<img>` con `referrerPolicy=no-referrer`; si fallan se pide un enlace nuevo una vez por sesión y luego se muestra el ícono.
 - **Cambiaría si:** las miniaturas de Drive no cargan en el navegador (enlaces que exigen cookie de Google) → descargarlas con el token vía `fetch`, o depender solo de las copias locales.
-- **Ampliación (2026-11-20, pedido de Leonardo):** en escritorio, sin archivo abierto, la carpeta usa toda la pantalla (sin el panel vacío); al abrir un archivo vuelve la barra lateral con el editor al lado, para poder saltar entre notas.
+- **Ampliación (2026-11-20, pedido de Leonardo):** en escritorio, sin archivo abierto, la carpeta usa toda la pantalla (sin el panel vacío); al abrir un archivo vuelve la barra lateral con el editor al lado, para poder saltar entre notas. (La barra lateral automática la reemplazó D23.)
 - **Corrección (2026-11-25):** la miniatura de Drive no incluye las anotaciones del PDF, así que los cuadernos se veían en blanco. Los PDF de hasta 4 MB se dibujan en el dispositivo (descargándolos si hace falta); solo los más grandes usan la miniatura de Drive. Cambiaría si descargar los cuadernos al abrir una carpeta gasta demasiados datos en el Fold → limitar a Wi‑Fi o solo a los que tienen `tinta-cuaderno` en el nombre/metadatos.
 - **Mosaico (2026-11-25, pedido de Leonardo):** las tarjetas muestran el contenido completo con altura libre y se acomodan en mosaico (columna más corta, en orden de lectura). Se hace con JS (`Mosaic.tsx`) porque `grid-template-rows: masonry` no existe en el Chrome 138 del Boox, y las columnas CSS (`column-count`) ordenan de arriba abajo, lo que rompe el orden por nombre o por fecha. Límite de 40 líneas por nota para que una nota enorme no ocupe toda la columna.
+
+## D23 — La nota abierta ocupa toda la ventana
+- **Contexto (2026-12-22):** Leonardo pidió ver las notas al 100 % del área de la pantalla.
+- **Decisión:** al abrir un archivo se oculta la lista y la hoja va de borde a borde: el texto sin ancho máximo y las páginas de los cuadernos a todo el ancho. En pantallas de 760 px o más, un botón arriba deja la lista al lado; la elección se recuerda en cada dispositivo.
+- **Costo:** en el monitor de 3440 px las líneas de texto quedan muy largas, y de un cuaderno se ve solo una parte de la hoja a la vez. Para eso están la lista al lado y el porcentaje de zoom, que muestra la hoja completa.
+- **Descartado:** un ancho máximo «cómodo» para leer (es lo que había) y la API de pantalla completa del navegador (oculta la barra del sistema y pide permiso cada vez).
+- **Cambiaría si:** leer en el monitor ancho resulta incómodo → ajuste de ancho máximo solo para texto.
+
+## D24 — Las herramientas van arriba
+- **Contexto (2026-12-22):** Leonardo pidió los botones en la parte superior de la nota.
+- **Decisión:** formato, tinta y zoom van en una barra debajo del encabezado; nada flota sobre lo escrito. En el Boox los botones de página pasan al encabezado de la nota (en la carpeta siguen flotando, porque ahí no hay encabezado de archivo). Insertar dibujo, foto y audio va primero, para que se vea en el teléfono sin desplazar la barra.
+- **Costo:** en el teléfono los botones quedan más lejos del pulgar. Con el teclado abierto la barra sigue a la vista (`interactive-widget=resizes-content`).
+
+## D25 — Siempre hay una hoja en blanco al final del cuaderno
+- **Decisión:** en modo Anotar se muestra una hoja más, con la misma plantilla. No se guarda hasta que se escribe en ella, así que abrir un cuaderno no lo cambia ni le agrega páginas vacías. «Agregar página» sigue, para dejar hojas en blanco a propósito.
+- **Por qué:** con la hoja a todo el ancho, el botón «Agregar página» del final quedaba lejos, y parar a tocarlo corta la escritura.
+
+## D26 — Dibujos de las notas en SVG, con los trazos adentro
+- **Contexto (2026-12-22):** Leonardo pidió dibujar dentro de las notas de texto y poder editar los dibujos después.
+- **Decisión:** cada dibujo es un `.svg` en `_adjuntos`, enlazado como cualquier imagen (`![Dibujo](_adjuntos/dibujo-….svg)`). Los trazos originales, con presión, van en `<metadata>`. Se edita a pantalla completa con las mismas herramientas de los cuadernos.
+- **Por qué:** se ve igual en Drive, Obsidian o cualquier visor, no se pixela al ampliarlo y es un solo archivo (no hay un original aparte que se pueda perder).
+- **Descartado:** PNG (no se puede seguir editando), PDF (Markdown no lo muestra) y dibujar encima del texto (al cambiar el texto o el tamaño de la letra, el dibujo queda corrido).
+- **Costo:** al recortarse a lo dibujado, el dibujo puede cambiar un poco de tamaño dentro de la nota cuando se le agrega algo.
+
+## D27 — La transcripción es una nota con el mismo nombre del audio
+- **Contexto (2026-12-22):** Leonardo pidió ver el texto de un audio a su lado.
+- **Decisión:** se busca por nombre (`Reunión.m4a` → `Reunión.md`), primero en la misma carpeta, luego en las de arriba y al final en cualquier otra. Se abre para leer y se puede corregir mientras suena. Si no hay, la app lo dice y la muestra cuando llegue.
+- **Por qué:** es la convención que ya tenía la carpeta de audios, no necesita metadatos y funciona aunque la transcripción la haga otra herramienta.
+- **Descartado:** transcribir en la app (los audios son largos y privados, y el dictado del navegador no acepta archivos) y marcas de tiempo que muevan el audio (todavía no hay transcripciones con ese dato).

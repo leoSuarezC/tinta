@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
-import { appendNotebookPage, createNotebook, loadPdfForInk, savePdfWithInk } from '../src/ink/pdfInk';
+import { createNotebook, loadPdfForInk, savePdfWithInk } from '../src/ink/pdfInk';
 import type { InkStroke } from '../src/ink/model';
 
 const stroke = (id: string, x: number, y: number, tool: InkStroke['tool'] = 'pen'): InkStroke => ({
@@ -21,9 +21,9 @@ describe('tinta en PDF', () => {
   });
 
   it('guarda trazos como anotaciones /Ink con apariencia y los vuelve a leer', async () => {
-    const base = await appendNotebookPage(await createNotebook('rayado', 'X'), 'rayado');
+    const base = await createNotebook('rayado', 'X');
     const pages = [[stroke('a', 100, 600), stroke('b', 100, 500, 'highlighter')], [stroke('c', 50, 50)]];
-    const saved = await savePdfWithInk(base, pages);
+    const saved = await savePdfWithInk(base, pages, 'rayado');
 
     const doc = await PDFDocument.load(saved);
     const annots = doc.getPages().map((p) => p.node.Annots()?.size() ?? 0);
@@ -43,6 +43,15 @@ describe('tinta en PDF', () => {
     expect(base2.getPages().map((p) => p.node.Annots()?.size() ?? 0)).toEqual([0, 0]);
     const resaved = await loadPdfForInk(await savePdfWithInk(again.baseBytes, again.pages));
     expect(resaved.pages.map((p) => p.length)).toEqual([2, 1]);
+  });
+
+  it('agrega al cuaderno las hojas que falten, del mismo tamaño', async () => {
+    const base = await createNotebook('puntos', 'X', [400, 900]);
+    const doc = await PDFDocument.load(await savePdfWithInk(base, [[], [], [stroke('a', 10, 10)]], 'puntos'));
+    expect(doc.getPages().map((p) => [p.getWidth(), p.getHeight()])).toEqual([[400, 900], [400, 900], [400, 900]]);
+    // Un PDF que no es cuaderno nunca gana páginas.
+    const plain = await PDFDocument.load(await savePdfWithInk(base, [[], [stroke('a', 10, 10)]]));
+    expect(plain.getPageCount()).toBe(1);
   });
 
   it('conserva las anotaciones de otras apps', async () => {

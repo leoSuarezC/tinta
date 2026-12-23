@@ -13,7 +13,7 @@ import { SyncButton } from './SyncButton';
 import { Mosaic } from './Mosaic';
 import { PageButtons } from './PageButtons';
 
-export function Explorer() {
+export function Explorer({ covered }: { covered?: boolean }) {
   const route = useApp((s) => s.route);
   const query = useApp((s) => s.query);
   const folder = useItem(route.folder);
@@ -41,7 +41,7 @@ export function Explorer() {
 
   return (
     <section
-      className={cls('explorer', dragging && 'is-dragging')}
+      className={cls('explorer', dragging && 'is-dragging', covered && 'is-covered')}
       aria-label="Archivos"
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {

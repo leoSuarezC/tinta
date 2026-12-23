@@ -161,9 +161,13 @@ function addInkAnnotation(doc: PDFDocument, page: PDFPage, strokes: InkStroke[],
   page.node.addAnnot(ctx.register(annot));
 }
 
-/** Guarda: PDF base + una anotación /Ink por página con trazos. */
-export async function savePdfWithInk(baseBytes: Uint8Array, pages: InkStroke[][]): Promise<Uint8Array> {
+/**
+ * Guarda: PDF base + una anotación /Ink por página con trazos. En un cuaderno (con `template`),
+ * las hojas que el PDF base todavía no tiene se agregan al final.
+ */
+export async function savePdfWithInk(baseBytes: Uint8Array, pages: InkStroke[][], template?: Template): Promise<Uint8Array> {
   const doc = await PDFDocument.load(baseBytes, { updateMetadata: false });
+  if (template) while (doc.getPageCount() < pages.length) addNotebookPage(doc, template);
   const docPages = doc.getPages();
   docPages.forEach((page, i) => addInkAnnotation(doc, page, pages[i] ?? [], i));
   return doc.save({ useObjectStreams: false, updateFieldAppearances: false });
@@ -192,25 +196,20 @@ function drawTemplate(page: PDFPage, template: Template) {
   }
 }
 
-export async function createNotebook(template: Template, title: string): Promise<Uint8Array> {
+/** Hoja nueva al final, del tamaño de la última. */
+function addNotebookPage(doc: PDFDocument, template: Template) {
+  const last = doc.getPages().at(-1);
+  drawTemplate(doc.addPage(last ? [last.getWidth(), last.getHeight()] : NOTEBOOK_SIZE), template);
+}
+
+export async function createNotebook(template: Template, title: string, size = NOTEBOOK_SIZE): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   doc.setTitle(title);
   doc.setCreator('Tinta');
   doc.setProducer('Tinta');
   doc.setKeywords([NOTEBOOK_KEYWORD, `plantilla:${template}`]);
-  const page = doc.addPage(NOTEBOOK_SIZE);
-  drawTemplate(page, template);
+  drawTemplate(doc.addPage(size), template);
   return doc.save();
-}
-
-/** Agrega una página (con la plantilla del cuaderno) al final del PDF base. */
-export async function appendNotebookPage(baseBytes: Uint8Array, template: Template): Promise<Uint8Array> {
-  const doc = await PDFDocument.load(baseBytes, { updateMetadata: false });
-  const last = doc.getPages().at(-1);
-  const size: [number, number] = last ? [last.getWidth(), last.getHeight()] : NOTEBOOK_SIZE;
-  const page = doc.addPage(size);
-  drawTemplate(page, template);
-  return doc.save({ useObjectStreams: false });
 }
 
 /** Elimina una página del PDF base (los trazos se reorganizan aparte). */

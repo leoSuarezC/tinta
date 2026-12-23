@@ -1,18 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  Eraser,
-  FilePlus2,
-  Hand,
-  Highlighter,
-  Minus,
-  PenLine,
-  Plus,
-  Redo2,
-  Undo2,
-  Eye,
-} from 'lucide-react';
+import { ArrowLeft, Eraser, Eye, FilePlus2, Hand, Highlighter, Minus, PenLine, Plus, Redo2, Undo2 } from 'lucide-react';
 import { useServices } from '../app/services';
-import { markUserInput, registerFlush, useMediaQuery } from '../app/hooks';
+import { markUserInput, registerFlush } from '../app/hooks';
 import { useApp } from '../app/state';
 import type { LocalItem } from '../db/db';
 import {
@@ -28,11 +17,12 @@ import {
   type InkStroke,
   type Matrix,
 } from '../ink/model';
-import { appendNotebookPage, loadPdfForInk, savePdfWithInk, type Template } from '../ink/pdfInk';
-import { openPdf, type PDFDocumentProxy } from '../ink/pdfjs';
+import type { Template } from '../ink/pdfInk';
+import { openPdf, type PDFDocumentProxy, type PDFPageProxy } from '../ink/pdfjs';
+import { DRAWING_MIME, inkBounds, strokesToSvg } from '../ink/svgInk';
 import { loadImage } from '../lib/images';
 import { cls, Empty } from './common';
-import { FileHeader } from './FileHeader';
+import { FileHeader, FileStatus } from './FileHeader';
 import { PageButtons } from './PageButtons';
 
 type Tool = 'pen' | 'highlighter' | 'eraser';
@@ -53,9 +43,17 @@ interface UndoEntry {
   removed?: InkStroke[];
 }
 
-export type InkSource = { kind: 'pdf'; bytes: Uint8Array } | { kind: 'image'; blob: Blob };
+export type InkSource =
+  | { kind: 'pdf'; bytes: Uint8Array }
+  | { kind: 'image'; blob: Blob }
+  /** Dibujo de una nota: hoja blanca que se guarda como SVG. */
+  | { kind: 'drawing'; strokes: InkStroke[] };
 
 const MAX_CANVAS_PIXELS = 7_500_000;
+const NO_STROKES: InkStroke[] = [];
+
+/** Hojas con algo escrito: índice de la última + 1. */
+const inkedPages = (strokes: InkStroke[][]) => strokes.reduce((n, s, i) => (s.length ? i + 1 : n), 0);
 
 function capture(el: Element, pointerId: number) {
   try {
@@ -65,14 +63,31 @@ function capture(el: Element, pointerId: number) {
   }
 }
 
-export function InkEditor({ item, source, onClose }: { item: LocalItem; source: InkSource; onClose?: () => void }) {
+interface InkEditorProps {
+  /** Archivo que se edita. Un dibujo nuevo no lo tiene: se crea con su primer guardado (`create`). */
+  item?: LocalItem;
+  source: InkSource;
+  /** Se abrió encima de otra vista: muestra «Listo» para volver a ella. */
+  onClose?: () => void;
+  /** Dibujo dentro de una nota: no muestra el nombre del archivo, porque la nota lo enlaza con él. */
+  embedded?: boolean;
+  /** Crea el archivo de un dibujo nuevo y devuelve su lid. */
+  create?: (blob: Blob) => Promise<string>;
+  /** El dibujo que se creó aquí quedó vacío al salir. */
+  onDiscard?: (lid: string) => void;
+}
+
+export function InkEditor({ item, source, onClose, embedded, create, onDiscard }: InkEditorProps) {
   const { engine } = useServices();
   const settings = useApp((s) => s.settings);
   const updateSettings = useApp((s) => s.updateSettings);
   const toast = useApp((s) => s.toast);
 
+  /** Páginas del archivo (o la hoja del dibujo). */
   const [pages, setPages] = useState<PageModel[] | null>(null);
   const [strokes, setStrokes] = useState<InkStroke[][]>([]);
+  /** Hojas del cuaderno que se conservan aunque estén vacías: las que ya tenía y las agregadas a propósito. */
+  const [keptPages, setKeptPages] = useState(0);
   const [error, setError] = useState<string>();
   const [template, setTemplate] = useState<Template>();
   const [drawMode, setDrawMode] = useState(false);
@@ -88,20 +103,29 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const compactTools = useMediaQuery('(max-width: 640px)');
+  const [paneW, setPaneW] = useState(() => window.innerWidth);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const pdfInk = useRef<typeof import('../ink/pdfInk') | null>(null);
   const baseRef = useRef<Uint8Array | null>(null);
+  /** Hoja en blanco con la plantilla del cuaderno, para dibujar las que se van agregando. */
+  const blankRef = useRef<{ pdf: PDFDocumentProxy; page: PDFPageProxy } | null>(null);
+  const extraPages = useRef<PageModel[]>([]);
   const imageRef = useRef<{ img: CanvasImageSource; w: number; h: number; type: string } | null>(null);
   const pdfRef = useRef<PDFDocumentProxy | null>(null);
   const strokesRef = useRef<InkStroke[][]>([]);
   strokesRef.current = strokes;
+  const keptRef = useRef(0);
+  keptRef.current = keptPages;
+  const lidRef = useRef(item?.lid);
   const undoRef = useRef<UndoEntry[]>([]);
   const redoRef = useRef<UndoEntry[]>([]);
   const dirtyRef = useRef(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const savingRef = useRef<Promise<void> | null>(null);
-  const isImage = source.kind === 'image';
+  const isPdf = source.kind === 'pdf';
+  const isDrawing = source.kind === 'drawing';
+  const canEdit = item ? item.canEdit : true;
   const penOnly = settings.penOnly === true;
 
   // ---------- carga ----------
@@ -110,27 +134,40 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
     (async () => {
       try {
         if (source.kind === 'pdf') {
-          const loaded = await loadPdfForInk(source.bytes);
+          const lib = (pdfInk.current = await import('../ink/pdfInk'));
+          const loaded = await lib.loadPdfForInk(source.bytes);
           if (!alive) return;
           if (loaded.error) setError(loaded.error);
           baseRef.current = loaded.baseBytes;
-          setTemplate(loaded.template);
-          setDrawMode(!!loaded.template && loaded.editable && item.canEdit);
           const pdf = await openPdf(loaded.baseBytes);
           if (!alive) return void pdf.loadingTask.destroy();
           pdfRef.current = pdf;
-          const models = await pdfPageModels(pdf);
+          const models: PageModel[] = [];
+          for (let i = 1; i <= pdf.numPages; i++) models.push(pdfPageModel(await pdf.getPage(i)));
+          const notebook = loaded.template && loaded.editable && canEdit ? loaded.template : undefined;
+          if (notebook) {
+            const last = models[models.length - 1];
+            const blank = await openPdf(await lib.createNotebook(notebook, '', [last.w, last.h]));
+            if (!alive) return void blank.loadingTask.destroy();
+            blankRef.current = { pdf: blank, page: await blank.getPage(1) };
+            extraPages.current = [];
+          }
           if (!alive) return;
-          const initial = models.map((_, i) => loaded.pages[i] ?? []);
-          setStrokes(initial);
+          setTemplate(notebook);
+          setDrawMode(!!notebook);
+          setKeptPages(models.length);
+          setStrokes(models.map((_, i) => loaded.pages[i] ?? []));
           setPages(models);
-          if (!loaded.editable) setDrawMode(false);
-        } else {
+        } else if (source.kind === 'image') {
           const { img, w, h } = await loadImage(source.blob);
           if (!alive) return;
           imageRef.current = { img, w, h, type: source.blob.type };
           setStrokes([[]]);
           setPages([imagePageModel(img, w, h)]);
+          setDrawMode(true);
+        } else {
+          setStrokes([source.strokes]);
+          setPages([drawingSheet(source.strokes)]);
           setDrawMode(true);
         }
       } catch (e) {
@@ -140,10 +177,26 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
     return () => {
       alive = false;
       void pdfRef.current?.loadingTask.destroy();
+      void blankRef.current?.pdf.loadingTask.destroy();
       pdfRef.current = null;
+      blankRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item.lid, source]);
+  }, [item?.lid, source]);
+
+  // El cuaderno sigue: al escribir siempre hay una hoja en blanco después de la última. Solo pasa
+  // a ser del archivo cuando se escribe en ella o se toca «Agregar página».
+  const realPages = Math.max(keptPages, inkedPages(strokes));
+  const shown = useMemo(() => {
+    const blank = blankRef.current;
+    if (!pages || !blank) return pages;
+    const out = pages.slice();
+    const total = realPages + (drawMode ? 1 : 0);
+    while (out.length < total) out.push((extraPages.current[out.length - pages.length] ??= pdfPageModel(blank.page)));
+    return out;
+  }, [pages, realPages, drawMode]);
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
 
   // ---------- ajuste al ancho ----------
   useLayoutEffect(() => {
@@ -151,14 +204,26 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
     if (!el || !pages?.length) return;
     const measure = () => {
       const maxW = Math.max(...pages.map((p) => p.w));
-      const avail = el.clientWidth - (el.clientWidth > 700 ? 64 : 16);
-      setFit(Math.max(0.2, Math.min(avail / maxW, 2.5)));
+      // La hoja llena el ancho, de borde a borde. MAX_CANVAS_PIXELS cuida la memoria en monitores anchos.
+      const next = Math.max(0.2, el.clientWidth / maxW);
+      setFit(next);
+      setPaneW(el.clientWidth);
+      // Un dibujo llena también el alto: su hoja se alarga hasta el borde de abajo.
+      const minH = el.clientHeight / next;
+      if (isDrawing && pages[0].h < minH - 1) setPages([blankSheet(pages[0].w, minH)]);
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [pages]);
+  }, [pages, isDrawing]);
+
+  // La hoja de un dibujo crece cuando lo dibujado se acerca a su borde de abajo.
+  useEffect(() => {
+    if (!isDrawing || !pages) return;
+    const bottom = inkBounds(strokes[0] ?? NO_STROKES)?.[3] ?? 0;
+    if (bottom > pages[0].h - 60) setPages([blankSheet(pages[0].w, bottom + pages[0].h / 2)]);
+  }, [strokes, pages, isDrawing]);
 
   const scale = fit * zoom;
   // La resolución de los lienzos se actualiza un momento después del zoom (el zoom es fluido).
@@ -171,12 +236,14 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
   // Si la sincronización reemplaza el archivo (cambió en otro dispositivo), esta vista se recarga
   // y no debe volver a guardar su versión vieja encima.
   const replacedRef = useRef(false);
-  useEffect(() => engine.onContentReplaced((lid) => lid === item.lid && (replacedRef.current = true)), [engine, item.lid]);
+  useEffect(() => engine.onContentReplaced((lid) => !!item && lid === item.lid && (replacedRef.current = true)), [engine, item?.lid]);
 
+  const createRef = useRef(create);
+  createRef.current = create;
   const save = useCallback(async () => {
+    // Un guardado a la vez: quien llega durante otro lo espera y guarda lo que falte.
+    while (savingRef.current) await savingRef.current;
     if (!dirtyRef.current || replacedRef.current) return;
-    if (savingRef.current) await savingRef.current;
-    if (!dirtyRef.current) return;
     dirtyRef.current = false;
     const snapshot = strokesRef.current;
     const run = (async () => {
@@ -184,12 +251,17 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
       try {
         let blob: Blob;
         if (source.kind === 'pdf') {
-          const bytes = await savePdfWithInk(baseRef.current!, snapshot);
+          const count = Math.max(keptRef.current, inkedPages(snapshot));
+          const all = Array.from({ length: count }, (_, i) => snapshot[i] ?? NO_STROKES);
+          const bytes = await pdfInk.current!.savePdfWithInk(baseRef.current!, all, template);
           blob = new Blob([bytes as BlobPart], { type: 'application/pdf' });
+        } else if (source.kind === 'image') {
+          blob = await flattenImage(imageRef.current!, snapshot[0] ?? NO_STROKES);
         } else {
-          blob = await flattenImage(imageRef.current!, snapshot[0] ?? []);
+          blob = new Blob([strokesToSvg(snapshot[0] ?? NO_STROKES)], { type: DRAWING_MIME });
         }
-        await engine.saveBlob(item.lid, blob);
+        if (lidRef.current) await engine.saveBlob(lidRef.current, blob);
+        else if (snapshot[0]?.length) lidRef.current = await createRef.current!(blob);
       } catch (e) {
         dirtyRef.current = true;
         toast(`No se pudo guardar: ${(e as Error)?.message ?? e}`, { tone: 'error' });
@@ -200,22 +272,23 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
     savingRef.current = run;
     await run;
     savingRef.current = null;
-  }, [engine, item.lid, source.kind, toast]);
+  }, [engine, source.kind, template, toast]);
 
   const scheduleSave = useCallback(() => {
     dirtyRef.current = true;
     clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => void save(), isImage ? 4000 : 2200);
-  }, [save, isImage]);
+    saveTimer.current = setTimeout(() => void save(), source.kind === 'image' ? 4000 : 2200);
+  }, [save, source.kind]);
 
   useEffect(() => registerFlush(save), [save]);
-  useEffect(
-    () => () => {
-      clearTimeout(saveTimer.current);
-      void save();
-    },
-    [save],
-  );
+  // Al salir (también con el botón Atrás) se guarda lo pendiente.
+  const leave = useRef(async () => {});
+  leave.current = async () => {
+    clearTimeout(saveTimer.current);
+    await save();
+    if (create && lidRef.current && !strokesRef.current[0]?.length) onDiscard?.(lidRef.current);
+  };
+  useEffect(() => () => void leave.current(), []);
   useEffect(() => {
     const onHide = () => document.visibilityState === 'hidden' && void save();
     document.addEventListener('visibilitychange', onHide);
@@ -249,6 +322,11 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
     [scheduleSave],
   );
 
+  const finish = async () => {
+    await save();
+    onClose?.();
+  };
+
   const undo = useCallback(() => {
     const e = undoRef.current.pop();
     if (!e) return;
@@ -262,10 +340,16 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
     commit(e, false);
   }, [commit]);
 
+  const escape = useRef(() => {});
+  escape.current = () => {
+    // Con una hoja abierta encima, Escape la cierra a ella.
+    if (onClose && (embedded || !useApp.getState().dialog)) void finish();
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
       if ((e.target as HTMLElement)?.closest('input, textarea')) return;
+      if (e.key === 'Escape') return escape.current();
+      if (!(e.ctrlKey || e.metaKey)) return;
       const k = e.key.toLowerCase();
       if (k === 'z' && !e.shiftKey) {
         e.preventDefault();
@@ -302,7 +386,7 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
   const scaleRef = useRef(scale);
   scaleRef.current = scale;
 
-  const canDraw = item.canEdit && !error;
+  const canDraw = canEdit && !error;
   const manualPan = canDraw && (drawMode || penOnly);
 
   const toolState = useRef({ tool, penColor, penSize, hlColor, hlSize, drawMode, penOnly });
@@ -314,7 +398,7 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
   };
 
   const startStroke = (e: PointerEvent, el: HTMLElement, index: number, erasing: boolean) => {
-    const page = pages![index];
+    const page = shownRef.current![index];
     const m = page.matrix(scaleRef.current);
     const inv = invert(m);
     const st = toolState.current;
@@ -432,7 +516,7 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
     const onDown = (e: PointerEvent) => {
       const hit = pageAt(e.target);
       const st = toolState.current;
-      if (e.pointerType === 'pen' && settings.penOnly === null) {
+      if (e.pointerType === 'pen' && useApp.getState().settings.penOnly === null) {
         updateSettings({ penOnly: true });
         toast('Lápiz detectado: ahora el dedo desplaza y solo el lápiz escribe.');
       }
@@ -577,7 +661,7 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pages, canDraw, settings.penOnly]);
 
-  const clampZoom = (z: number) => Math.max(0.5, Math.min(4, z));
+  const clampZoom = (z: number) => Math.max(0.2, Math.min(4, z));
 
   /** Cambia el zoom manteniendo fijo el punto (cx, cy) del contenedor. */
   const zoomAround = (next: number, cx: number, cy: number) => {
@@ -601,36 +685,41 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
     zoomAround(clampZoom(zoomRef.current * factor), el.clientWidth / 2, el.clientHeight / 2);
   };
 
-  // ---------- páginas de cuaderno ----------
-  const addPage = async () => {
-    if (!template || !baseRef.current) return;
-    await save();
-    const bytes = await appendNotebookPage(baseRef.current, template);
-    baseRef.current = bytes;
-    const old = pdfRef.current;
-    const pdf = await openPdf(bytes);
-    pdfRef.current = pdf;
-    const models = await pdfPageModels(pdf);
-    setStrokes((prev) => {
-      const next = [...prev, []];
-      strokesRef.current = next;
-      return next;
-    });
-    setPages(models);
-    void old?.loadingTask.destroy();
-    dirtyRef.current = true;
-    void save();
-    requestAnimationFrame(() => {
-      const el = scrollRef.current;
-      el?.querySelector(`[data-page="${models.length - 1}"]`)?.scrollIntoView({ block: 'start' });
-    });
+  /** Página que ocupa el centro de la pantalla. */
+  const currentPage = () => {
+    const el = scrollRef.current!;
+    const r = el.getBoundingClientRect();
+    const boxes = [...el.querySelectorAll('.ink-page')];
+    const i = boxes.findIndex((b) => b.getBoundingClientRect().bottom > r.top + r.height / 2);
+    return i < 0 ? boxes.length - 1 : i;
+  };
+  const showPage = (index: number) =>
+    requestAnimationFrame(() => scrollRef.current?.querySelector(`[data-page="${index}"]`)?.scrollIntoView({ block: 'start', inline: 'center' }));
+
+  /** Alterna entre la hoja a todo el ancho y la hoja completa (útil en monitores anchos). */
+  const fitZoom = () => {
+    const el = scrollRef.current;
+    if (!el || !shown) return;
+    const index = currentPage();
+    const whole = clampZoom(el.clientHeight / (shown[index].h * fit));
+    const next = zoom === 1 && whole < 0.98 ? whole : 1;
+    zoomRef.current = next;
+    setZoom(next);
+    showPage(index);
+  };
+
+  const addPage = () => {
+    setKeptPages(realPages + 1);
+    keptRef.current = realPages + 1;
+    scheduleSave();
+    showPage(realPages);
   };
 
   // ---------- render ----------
   if (error && !pages) {
     return (
       <div className="viewer">
-        <FileHeader item={item} />
+        {item && <FileHeader item={item} />}
         <Empty title="No se pudo abrir">{error}</Empty>
       </div>
     );
@@ -640,7 +729,13 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
   const sizes = tool === 'highlighter' ? HIGHLIGHT_SIZES : PEN_SIZES;
   const curColor = tool === 'highlighter' ? hlColor : penColor;
   const curSize = tool === 'highlighter' ? hlSize : penSize;
-  const showTools = canDraw && (drawMode || isImage);
+  const showTools = canDraw && (drawMode || !isPdf);
+  // Lo que cabe en la barra depende del ancho real del panel (la lista puede estar al lado).
+  const eink = settings.eink;
+  const compactTools = paneW < (eink ? 845 : 780);
+  // Al leer no hay barra: el zoom va en el encabezado, si no le quita el espacio al título.
+  const zoomSteps = paneW >= (!showTools ? 640 : eink ? 595 : 530);
+  const zoomPercent = zoom !== 1 || paneW >= (!showTools ? 640 : eink ? 490 : 440);
 
   const swatches = colors.map((c) => (
     <button
@@ -672,27 +767,70 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
     </button>
   ));
 
+  // En teléfonos el zoom se hace con dos dedos; el porcentaje aparece para volver al ancho completo.
+  const zoomControl = pages && (zoomSteps || zoomPercent) && (
+    <div className="zoom-ctl" role="group" aria-label="Zoom">
+      {zoomSteps && (
+        <button className="icon-btn" onClick={() => zoomBy(1 / 1.25)} aria-label="Alejar" title="Alejar">
+          <Minus size={20} />
+        </button>
+      )}
+      <button className="zoom-value" onClick={fitZoom} title={zoom === 1 ? 'Ver la hoja completa' : 'Ajustar al ancho'} aria-label={`Zoom ${Math.round(zoom * 100)}%. ${zoom === 1 ? 'Ver la hoja completa' : 'Ajustar al ancho'}`}>
+        {Math.round(zoom * 100)}%
+      </button>
+      {zoomSteps && (
+        <button className="icon-btn" onClick={() => zoomBy(1.25)} aria-label="Acercar" title="Acercar">
+          <Plus size={20} />
+        </button>
+      )}
+    </div>
+  );
+
+  const headButtons = (
+    <>
+      {!showTools && zoomControl}
+      <PageButtons target={scrollRef} inline />
+      {isPdf && canDraw && (
+        <button
+          className={cls('icon-btn', 'labeled', drawMode && 'is-on')}
+          onClick={() => setDrawMode(!drawMode)}
+          aria-pressed={drawMode}
+          aria-label={drawMode ? 'Leer' : 'Anotar'}
+          title={drawMode ? 'Volver a leer' : 'Escribir y anotar'}
+        >
+          {drawMode ? <Eye size={20} /> : <PenLine size={20} />}
+          <span>{drawMode ? 'Leer' : 'Anotar'}</span>
+        </button>
+      )}
+      {template && showTools && (
+        <button className="icon-btn" onClick={addPage} aria-label="Agregar página" title="Agregar página">
+          <FilePlus2 size={21} />
+        </button>
+      )}
+      {onClose && (
+        <button className="btn small" onClick={() => void finish()}>
+          Listo
+        </button>
+      )}
+    </>
+  );
+
   return (
     <div className={cls('viewer', 'ink-viewer', drawMode && 'is-drawing', manualPan && 'manual-pan')}>
-      <FileHeader item={item} saving={saving}>
-        {!isImage && canDraw && (
-          <button
-            className={cls('icon-btn', 'labeled', drawMode && 'is-on')}
-            onClick={() => setDrawMode(!drawMode)}
-            aria-pressed={drawMode}
-            aria-label={drawMode ? 'Leer' : 'Anotar'}
-            title={drawMode ? 'Volver a leer' : 'Escribir y anotar'}
-          >
-            {drawMode ? <Eye size={20} /> : <PenLine size={20} />}
-            <span>{drawMode ? 'Leer' : 'Anotar'}</span>
+      {item && !embedded ? (
+        <FileHeader item={item} saving={saving}>
+          {headButtons}
+        </FileHeader>
+      ) : (
+        <header className="file-head">
+          <button className="icon-btn" onClick={() => void finish()} aria-label="Volver a la nota">
+            <ArrowLeft size={22} />
           </button>
-        )}
-        {isImage && onClose && (
-          <button className="btn small" onClick={async () => { await save(); onClose(); }}>
-            Listo
-          </button>
-        )}
-      </FileHeader>
+          <h1 className="file-title plain">Dibujo</h1>
+          {item && <FileStatus item={item} saving={saving} />}
+          {headButtons}
+        </header>
+      )}
 
       {showTools && (
         <div className="ink-tools" role="toolbar" aria-label="Herramientas de escritura">
@@ -731,6 +869,7 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
             onClick={() => updateSettings({ penOnly: !penOnly })}
             icon={<Hand size={20} />}
           />
+          {zoomControl}
         </div>
       )}
 
@@ -743,37 +882,20 @@ export function InkEditor({ item, source, onClose }: { item: LocalItem; source: 
       )}
 
       <div className="ink-scroll" ref={scrollRef}>
-        {!pages ? (
+        {!shown ? (
           <div className="ink-loading" aria-busy="true">
             Abriendo…
           </div>
         ) : (
           <div className="ink-pages">
-            {pages.map((p, i) => (
-              <PageView key={i} index={i} page={p} scale={scale} renderScale={renderScale} strokes={strokes[i] ?? []} />
+            {shown.map((p, i) => (
+              <PageView key={i} index={i} page={p} scale={scale} renderScale={renderScale} strokes={strokes[i] ?? NO_STROKES} />
             ))}
-            {template && canDraw && (
-              <button className="add-page" onClick={() => void addPage()}>
-                <FilePlus2 size={20} /> Agregar página
-              </button>
-            )}
           </div>
         )}
       </div>
 
-      <div className="zoom-ctl">
-        <button className="icon-btn" onClick={() => zoomBy(1 / 1.25)} aria-label="Alejar">
-          <Minus size={20} />
-        </button>
-        <button className="zoom-value" onClick={() => setZoom(1)} title="Ajustar al ancho">
-          {Math.round(zoom * 100)}%
-        </button>
-        <button className="icon-btn" onClick={() => zoomBy(1.25)} aria-label="Acercar">
-          <Plus size={20} />
-        </button>
-      </div>
       {error && <div className="ink-note">{error}</div>}
-      <PageButtons target={scrollRef} className="ink-page-btns" />
     </div>
   );
 }
@@ -883,33 +1005,52 @@ const PageView = memo(function PageView({ index, page, scale, renderScale, strok
   );
 });
 
-async function pdfPageModels(pdf: PDFDocumentProxy): Promise<PageModel[]> {
-  const out: PageModel[] = [];
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const vp1 = page.getViewport({ scale: 1 });
-    let task: { cancel(): void; promise: Promise<void> } | null = null;
-    out.push({
-      w: vp1.width,
-      h: vp1.height,
-      matrix: (scale) => page.getViewport({ scale }).transform as Matrix,
-      async draw(canvas, scale, ratio) {
-        task?.cancel();
-        const ctx = canvas.getContext('2d')!;
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        const viewport = page.getViewport({ scale: scale * ratio });
-        task = page.render({ canvasContext: ctx, canvas, viewport } as Parameters<typeof page.render>[0]);
-        try {
-          await task.promise;
-        } catch {
-          /* cancelado */
-        }
-      },
-      cancel: () => task?.cancel(),
-    });
-  }
-  return out;
+function pdfPageModel(page: PDFPageProxy): PageModel {
+  const vp1 = page.getViewport({ scale: 1 });
+  let task: { cancel(): void; promise: Promise<void> } | null = null;
+  return {
+    w: vp1.width,
+    h: vp1.height,
+    matrix: (scale) => page.getViewport({ scale }).transform as Matrix,
+    async draw(canvas, scale, ratio) {
+      task?.cancel();
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const viewport = page.getViewport({ scale: scale * ratio });
+      task = page.render({ canvasContext: ctx, canvas, viewport } as Parameters<typeof page.render>[0]);
+      try {
+        await task.promise;
+      } catch {
+        /* cancelado */
+      }
+    },
+    cancel: () => task?.cancel(),
+  };
+}
+
+/** Hoja blanca de un dibujo. */
+function blankSheet(w: number, h: number): PageModel {
+  return {
+    w,
+    h,
+    matrix: (scale) => [scale, 0, 0, scale, 0, 0],
+    async draw(canvas) {
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    },
+  };
+}
+
+/**
+ * Hoja para un dibujo: del ancho de una página en teléfonos y tabletas, y más amplia en pantallas
+ * grandes (ahí el lápiz se vería muy grueso). Siempre cabe todo lo que ya está dibujado.
+ */
+function drawingSheet(strokes: InkStroke[]): PageModel {
+  const b = inkBounds(strokes);
+  const w = Math.max(612, Math.min(1200, window.innerWidth / 1.6), b ? b[2] + 24 : 0);
+  return blankSheet(w, Math.max(w / 2, b ? b[3] + 90 : 0));
 }
 
 /** Las imágenes se anotan en un espacio de 612 unidades de ancho (como una página PDF). */

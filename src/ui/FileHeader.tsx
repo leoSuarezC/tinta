@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Droplet, EllipsisVertical, X } from 'lucide-react';
+import { ArrowLeft, Droplet, EllipsisVertical, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { useServices } from '../app/services';
 import { back, useApp } from '../app/state';
 import { useMediaQuery, WIDE_QUERY } from '../app/hooks';
@@ -14,24 +14,38 @@ export function closeFile(item: LocalItem) {
 
 export function FileHeader({ item, children, saving }: { item: LocalItem; children?: ReactNode; saving?: boolean }) {
   const wide = useMediaQuery(WIDE_QUERY);
+  const listOpen = useApp((s) => s.settings.fileList);
+  const updateSettings = useApp((s) => s.updateSettings);
   const openDialog = useApp((s) => s.openDialog);
-  const pending = isPending(item);
-  const statusLabel = saving ? 'Guardando…' : pending ? 'Guardado en este dispositivo; se sube a Drive en cuanto se pueda' : 'Guardado en Drive';
+  const split = wide && listOpen;
   return (
     <header className="file-head">
-      <button className="icon-btn" onClick={() => closeFile(item)} aria-label={wide ? 'Cerrar' : 'Volver'}>
-        {wide ? <X size={22} /> : <ArrowLeft size={22} />}
+      <button className="icon-btn" onClick={() => closeFile(item)} aria-label={split ? 'Cerrar' : 'Volver'}>
+        {split ? <X size={22} /> : <ArrowLeft size={22} />}
       </button>
+      {wide && (
+        <button className="icon-btn" onClick={() => updateSettings({ fileList: !listOpen })} aria-label={listOpen ? 'Ocultar lista' : 'Mostrar lista'} title={listOpen ? 'Ocultar la lista de archivos' : 'Mostrar la lista de archivos'}>
+          {listOpen ? <PanelLeftClose size={21} /> : <PanelLeftOpen size={21} />}
+        </button>
+      )}
       <TitleField item={item} />
-      <span className={cls('file-status', pending && 'is-pending')} title={statusLabel} role="status" aria-label={statusLabel}>
-        <Droplet size={16} strokeWidth={2} aria-hidden="true" />
-        <span className="file-status-text">{saving ? 'Guardando' : pending ? 'Sin subir' : 'En Drive'}</span>
-      </span>
+      <FileStatus item={item} saving={saving} />
       {children}
       <button className="icon-btn" onClick={() => openDialog({ type: 'item', lid: item.lid })} aria-label="Más opciones">
         <EllipsisVertical size={21} />
       </button>
     </header>
+  );
+}
+
+export function FileStatus({ item, saving }: { item: LocalItem; saving?: boolean }) {
+  const pending = isPending(item);
+  const label = saving ? 'Guardando…' : pending ? 'Guardado en este dispositivo; se sube a Drive en cuanto se pueda' : 'Guardado en Drive';
+  return (
+    <span className={cls('file-status', pending && 'is-pending')} title={label} role="status" aria-label={label}>
+      <Droplet size={16} strokeWidth={2} aria-hidden="true" />
+      <span className="file-status-text">{saving ? 'Guardando' : pending ? 'Sin subir' : 'En Drive'}</span>
+    </span>
   );
 }
 

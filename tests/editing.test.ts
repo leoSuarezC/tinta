@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { continueList, indentLines, insertAt, toggleLinePrefix, toggleTaskAtLine, wrap } from '../src/lib/editing';
+import { continueList, indentLines, insertAt, insertParagraph, toggleLinePrefix, toggleTaskAtLine, wrap } from '../src/lib/editing';
 import { isRelativeRef, renderMarkdown, splitRelPath } from '../src/lib/markdown';
 import { applyVoiceCommands } from '../src/lib/dictation';
 
@@ -42,6 +42,18 @@ describe('edición de Markdown', () => {
     expect(insertAt('hola', 4, 4, 'mundo').text).toBe('hola mundo');
     expect(insertAt('hola', 4, 4, ', mundo').text).toBe('hola, mundo');
     expect(insertAt('uno', 3, 3, '![](a.png)', true).text).toBe('uno\n![](a.png)\n');
+  });
+
+  it('inserta un párrafo aparte, sin meterse en la lista ni pegarse a lo que sigue', () => {
+    const at = (t: string) => insertParagraph(t.replace('|', ''), t.indexOf('|'), 'X');
+    const show = (e: { text: string; start: number }) => `${e.text.slice(0, e.start)}|${e.text.slice(e.start)}`;
+    expect(show(at('|'))).toBe('X\n|');
+    expect(show(at('- pan|'))).toBe('- pan\n\nX\n|');
+    expect(show(at('- pan|\n'))).toBe('- pan\n\nX\n|');
+    expect(show(at('- pan\n|'))).toBe('- pan\n\nX\n|');
+    expect(show(at('uno|\ndos'))).toBe('uno\n\nX\n\n|dos');
+    expect(show(at('uno|\n\ndos'))).toBe('uno\n\nX\n\n|dos');
+    expect(show(at('|dos'))).toBe('X\n\n|dos');
   });
 
   it('sangría en listas', () => {
